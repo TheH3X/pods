@@ -12,6 +12,8 @@ use super::syntax::{self};
 pub enum StackLayout {
     /// A single docker-compose.yml with all services
     Flat,
+    /// A parent compose file that includes those of the service subdirectories
+    Modular,
     /// A folder with per-service subdirectories containing compose.yml
     Nested,
 }
@@ -38,6 +40,9 @@ pub struct ComposeService {
     /// For nested layout, the path to the service's directory
     #[serde(skip)]
     pub folder_path: Option<std::path::PathBuf>,
+    /// The file that defines the service. Not set for services that aren't on disk yet.
+    #[serde(skip)]
+    pub compose_file: Option<std::path::PathBuf>,
 
     /// Container image
     pub image: Option<String>,
@@ -95,6 +100,7 @@ impl Default for ComposeService {
         Self {
             name: String::new(),
             folder_path: None,
+            compose_file: None,
             image: None,
             container_name: None,
             restart: Some("unless-stopped".to_string()),

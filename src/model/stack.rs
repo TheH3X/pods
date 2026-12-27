@@ -1,5 +1,6 @@
 use std::cell::OnceCell;
 use std::collections::HashMap;
+use std::path::Path;
 use std::path::PathBuf;
 
 use gtk::gio::prelude::*;
@@ -84,18 +85,42 @@ impl Stack {
     pub fn from_dto(dto: &crate::compose::models::Stack) -> Self {
         let obj = Self::new(&dto.name);
         obj.set_root_path(Some(dto.root_path.to_string_lossy().to_string()));
-        obj.set_layout_type(Some(match dto.layout {
+        obj.update_from_dto(dto, &[]);
+        obj
+    }
+
+    fn update_from_dto(
+        &self,
+        dto: &crate::compose::models::Stack,
+        containers: &[model::Container],
+    ) {
+        self.set_error(dto.error.clone());
+        self.set_service_count(dto.services.len() as u32);
+        self.service_list().update_from_dtos(dto.services.clone());
+        self.network_list().update_from_dtos(dto.networks.clone());
+        self.link_containers(containers);
+        // Last, because the views use its notification to update what depends on several properties.
+        self.set_layout_type(Some(match dto.layout {
             StackLayout::Flat => "flat".to_string(),
+            StackLayout::Modular => "modular".to_string(),
             StackLayout::Nested => "nested".to_string(),
         }));
-        obj.set_error(dto.error.clone());
-        obj.set_service_count(dto.services.len() as u32);
+    }
 
-        obj.service_list().update_from_dtos(dto.services.clone());
-        obj.network_list().update_from_dtos(dto.networks.clone());
-        obj.link_containers(&[]);
-
-        obj
+    /// Read the compose files again.
+    pub fn reload(&self) {
+        let Some(path) = self.root_path() else { return };
+        match crate::compose::discovery::scan_stack(Path::new(&path)) {
+            Ok(dto) => {
+                let containers: Vec<_> = self
+                    .service_list()
+                    .iter::<model::ComposeService>()
+                    .filter_map(|service| service.unwrap().live_container())
+                    .collect();
+                self.update_from_dto(&dto, &containers);
+            }
+            Err(e) => log::error!("Failed to scan stack {path}: {e}"),
+        }
     }
 
     /// Get aggregate status string for display.
@@ -162,6 +187,7 @@ impl Stack {
     pub fn layout(&self) -> StackLayout {
         match self.layout_type().as_deref() {
             Some("flat") => StackLayout::Flat,
+            Some("modular") => StackLayout::Modular,
             _ => StackLayout::Nested,
         }
     }
