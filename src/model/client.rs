@@ -1,3 +1,4 @@
+use std::cell::Cell;
 use std::cell::OnceCell;
 use std::rc::Rc;
 use std::sync::atomic::AtomicUsize;
@@ -41,6 +42,7 @@ mod imp {
         pub(super) info: OnceCell<Option<model::Info>>,
         #[property(get = Self::stack_manager, nullable)]
         pub(super) stack_manager: OnceCell<Option<model::StackManager>>,
+        pub(super) reconcile_queued: Cell<bool>,
         #[property(get = Self::action_list)]
         pub(super) action_list: OnceCell<model::ActionList>,
     }
@@ -88,6 +90,13 @@ mod imp {
                 #[weak]
                 obj,
                 move |_, container| {
+                    obj.queue_reconcile();
+                    container.connect_status_notify(clone!(
+                        #[weak]
+                        obj,
+                        move |_| obj.queue_reconcile()
+                    ));
+
                     let image = obj.image_list().get_image(container.image_id().as_str());
                     if let Some(ref image) = image {
                         container.set_image(Some(image));
@@ -126,6 +135,8 @@ mod imp {
                 #[weak]
                 obj,
                 move |_, container| {
+                    obj.queue_reconcile();
+
                     if let Some(image) = obj.image_list().get_image(container.image_id().as_str()) {
                         image
                             .container_list()
@@ -250,7 +261,13 @@ mod imp {
             self.stack_manager
                 .get_or_init(|| {
                     // Initialize stack list and manager
-                    let stack_list = model::StackList::new(&*self.obj());
+                    let obj = &*self.obj();
+                    let stack_list = model::StackList::new(obj);
+                    stack_list.connect_items_changed(clone!(
+                        #[weak]
+                        obj,
+                        move |_, _, _, _| obj.queue_reconcile()
+                    ));
                     Some(model::StackManager::new(&stack_list))
                 })
                 .to_owned()
@@ -394,24 +411,36 @@ impl Client {
         );
     }
 
-    fn reconcile_stacks_and_containers(&self) {
-        if let Some(stack_manager) = self.stack_manager() {
-            let stack_list = stack_manager.stack_list();
-            let container_list = self.container_list();
-
-            for container in container_list
-                .iter::<model::Container>()
-                .map(Result::unwrap)
-            {
-                if let Some(project) = container.stack_name() {
-                    if let Some(service) = container.compose_service() {
-                        if let Some(compose_svc) = stack_list.find_service(&project, &service) {
-                            compose_svc.set_live_container(Some(&container));
-                            compose_svc.update_live_status();
-                        }
-                    }
-                }
-            }
+    /// Reconcile once the current burst of changes is over.
+    fn queue_reconcile(&self) {
+        if self.imp().reconcile_queued.replace(true) {
+            return;
         }
+        glib::idle_add_local_once(clone!(
+            #[weak(rename_to = obj)]
+            self,
+            move || {
+                obj.imp().reconcile_queued.set(false);
+                obj.reconcile_stacks_and_containers();
+            }
+        ));
+    }
+
+    fn reconcile_stacks_and_containers(&self) {
+        let Some(stack_manager) = self.stack_manager() else {
+            return;
+        };
+
+        let containers: Vec<_> = self
+            .container_list()
+            .iter::<model::Container>()
+            .map(Result::unwrap)
+            .collect();
+
+        stack_manager
+            .stack_list()
+            .iter::<model::Stack>()
+            .map(Result::unwrap)
+            .for_each(|stack| stack.link_containers(&containers));
     }
 }

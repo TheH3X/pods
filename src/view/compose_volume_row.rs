@@ -11,7 +11,7 @@ mod imp {
     <interface>
       <template class="StacksComposeVolumeRow" parent="GtkListBoxRow">
         <child>
-          <object class="gtk_box">
+          <object class="GtkBox">
             <property name="orientation">horizontal</property>
             <property name="spacing">8</property>
             <property name="margin-top">8</property>
@@ -19,37 +19,37 @@ mod imp {
             <property name="margin-start">12</property>
             <property name="margin-end">12</property>
             <child>
-              <object class="gtk_image">
+              <object class="GtkImage">
                 <property name="icon-name">drive-harddisk-symbolic</property>
                 <property name="valign">center</property>
                 <property name="css-classes">dim-label</property>
               </object>
             </child>
             <child>
-              <object class="gtk_entry" id="host_path_entry">
+              <object class="GtkEntry" id="host_path_entry">
                 <property name="placeholder-text">Host path</property>
                 <property name="hexpand">true</property>
               </object>
             </child>
             <child>
-              <object class="gtk_label">
+              <object class="GtkLabel">
                 <property name="label">→</property>
                 <property name="css-classes">dim-label</property>
               </object>
             </child>
             <child>
-              <object class="gtk_entry" id="container_path_entry">
+              <object class="GtkEntry" id="container_path_entry">
                 <property name="placeholder-text">Container path</property>
                 <property name="hexpand">true</property>
               </object>
             </child>
             <child>
-              <object class="gtk_drop_down" id="options_dropdown">
+              <object class="GtkDropDown" id="options_dropdown">
                 <property name="valign">center</property>
               </object>
             </child>
             <child>
-              <object class="gtk_button" id="browse_button">
+              <object class="GtkButton" id="browse_button">
                 <property name="icon-name">folder-open-symbolic</property>
                 <property name="valign">center</property>
                 <property name="tooltip-text">Browse…</property>
@@ -57,11 +57,11 @@ mod imp {
               </object>
             </child>
             <child>
-              <object class="gtk_button" id="remove_button">
+              <object class="GtkButton" id="remove_button">
                 <property name="icon-name">user-trash-symbolic</property>
                 <property name="valign">center</property>
                 <property name="tooltip-text">Remove</property>
-                <property name="css-classes">flat destructive-action</property>
+                <property name="css-classes">flat&#10;destructive-action</property>
               </object>
             </child>
           </object>

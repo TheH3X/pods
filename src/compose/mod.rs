@@ -8,4 +8,5 @@ pub mod normalization;
 pub mod plan;
 pub mod profiles;
 pub mod registry;
+pub mod syntax;
 pub mod yaml_io;

@@ -47,7 +47,7 @@ mod imp {
                 <child>
                   <object class="GtkLabel" id="image_label">
                     <property name="halign">start</property>
-                    <property name="css-classes">dim-label caption</property>
+                    <property name="css-classes">dim-label&#10;caption</property>
                     <property name="ellipsize">end</property>
                   </object>
                 </child>

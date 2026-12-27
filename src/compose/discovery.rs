@@ -1,8 +1,12 @@
-use super::models::{Stack, StackLayout};
-use super::yaml_io;
-use anyhow::Result;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
+use std::path::PathBuf;
+
+use anyhow::Result;
+
+use super::models::Stack;
+use super::models::StackLayout;
+use super::yaml_io;
 
 /// Known compose file names, in priority order.
 const COMPOSE_FILE_NAMES: &[&str] = &[
@@ -31,9 +35,9 @@ pub fn scan_root(root_path: &Path) -> Result<Vec<Stack>> {
                 continue;
             }
 
-            // Check if it's a valid stack
-            if let Ok(stack) = scan_stack(&path) {
-                stacks.push(stack);
+            match scan_stack(&path) {
+                Ok(stack) => stacks.push(stack),
+                Err(e) => log::error!("Failed to scan stack {}: {e}", path.display()),
             }
         }
     }
@@ -43,6 +47,9 @@ pub fn scan_root(root_path: &Path) -> Result<Vec<Stack>> {
 }
 
 /// Scan a single directory as a stack, detecting its layout and parsing compose files.
+///
+/// A compose file that can't be parsed doesn't fail the scan. It is reported in `Stack::error`, so
+/// that the stack stays visible.
 pub fn scan_stack(stack_path: &Path) -> Result<Stack> {
     let name = stack_path
         .file_name()
@@ -53,12 +60,25 @@ pub fn scan_stack(stack_path: &Path) -> Result<Stack> {
     let layout = detect_layout(stack_path);
     let mut services = Vec::new();
     let mut networks = Vec::new();
+    let mut errors = Vec::new();
+
+    let mut read = |compose_file: &Path| {
+        yaml_io::read_compose_file(compose_file)
+            .inspect_err(|e| {
+                log::warn!("Failed to read {}: {e}", compose_file.display());
+                let file = compose_file
+                    .strip_prefix(stack_path)
+                    .unwrap_or(compose_file);
+                errors.push(format!("{}: {e}", file.display()));
+            })
+            .unwrap_or_default()
+    };
 
     match layout {
         StackLayout::Flat => {
             // Find and read the compose file
             if let Some(compose_file) = find_compose_file(stack_path) {
-                let (s, n) = yaml_io::read_compose_file(&compose_file)?;
+                let (s, n) = read(&compose_file);
                 for (svc_name, mut svc) in s.into_iter() {
                     svc.name = svc_name;
                     svc.folder_path = None; // Flat layout has no per-service folder
@@ -87,7 +107,7 @@ pub fn scan_stack(stack_path: &Path) -> Result<Stack> {
                     }
 
                     if let Some(compose_file) = find_compose_file(&path) {
-                        let (s, n) = yaml_io::read_compose_file(&compose_file).unwrap_or_default();
+                        let (s, n) = read(&compose_file);
                         for (svc_name, mut svc) in s.into_iter() {
                             svc.name = svc_name;
                             svc.folder_path = Some(path.clone());
@@ -115,6 +135,7 @@ pub fn scan_stack(stack_path: &Path) -> Result<Stack> {
         layout,
         services,
         networks,
+        error: (!errors.is_empty()).then(|| errors.join("\n")),
     })
 }
 
@@ -198,7 +219,8 @@ pub fn list_compose_files(stack_path: &Path, layout: &StackLayout) -> Vec<PathBu
             if let Ok(entries) = fs::read_dir(stack_path) {
                 for entry in entries.flatten() {
                     let path = entry.path();
-                    if path.is_dir() {
+                    let is_hidden = entry.file_name().to_string_lossy().starts_with('.');
+                    if path.is_dir() && !is_hidden {
                         if let Some(f) = find_compose_file(&path) {
                             files.push(f);
                         }
@@ -298,6 +320,40 @@ mod tests {
                     .contains("compose")
             );
         }
+    }
+
+    #[test]
+    fn test_unreadable_files_are_reported() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let write = |file: &str, content: &str| {
+            let path = tmp.path().join(file);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, content).unwrap();
+        };
+        write("flat/compose.yml", "services: [");
+        write("nested/bad/compose.yml", "services: [");
+        write(
+            "nested/good/compose.yml",
+            "services:\n  good:\n    image: x\n",
+        );
+
+        let stacks = scan_root(tmp.path()).unwrap();
+        assert_eq!(stacks.len(), 2);
+        assert!(
+            stacks[0]
+                .error
+                .as_ref()
+                .unwrap()
+                .starts_with("compose.yml: ")
+        );
+        assert!(
+            stacks[1]
+                .error
+                .as_ref()
+                .unwrap()
+                .starts_with("bad/compose.yml: ")
+        );
+        assert_eq!(stacks[1].services.len(), 1);
     }
 
     #[test]

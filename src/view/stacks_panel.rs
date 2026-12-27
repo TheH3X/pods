@@ -1,8 +1,9 @@
 use adw::subclass::prelude::*;
+use gtk::gio;
+use gtk::glib;
 use gtk::glib::Properties;
 use gtk::glib::prelude::*;
 use gtk::prelude::*;
-use gtk::{gio, glib};
 
 use crate::model::StackList;
 
@@ -31,7 +32,7 @@ mod imp {
                 <child>
                   <object class="GtkButton" id="open_folder_button">
                     <property name="label">Open Folder…</property>
-                    <property name="css-classes">suggested-action pill</property>
+                    <property name="css-classes">suggested-action&#10;pill</property>
                   </object>
                 </child>
                 <child>

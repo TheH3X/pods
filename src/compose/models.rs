@@ -1,6 +1,11 @@
 use indexmap::IndexMap;
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
+use serde::Serialize;
 use serde_json::Value;
+
+use super::syntax::Entry;
+use super::syntax::Names;
+use super::syntax::{self};
 
 /// Layout type for a stack on disk.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -19,6 +24,9 @@ pub struct Stack {
     pub layout: StackLayout,
     pub services: Vec<ComposeService>,
     pub networks: Vec<Network>,
+    /// Why (part of) the stack could not be read. Services from files that failed to parse are
+    /// missing from `services`, so such a stack must not be written back to disk.
+    pub error: Option<String>,
 }
 
 /// A single compose service definition.
@@ -49,25 +57,33 @@ pub struct ComposeService {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub entrypoint: Option<Value>,
     /// Depends-on
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub depends_on: Vec<String>,
+    #[serde(default, skip_serializing_if = "Names::is_empty")]
+    pub depends_on: Names,
 
     /// Port mappings (e.g., "8080:80")
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub ports: Vec<String>,
+    pub ports: Vec<Entry>,
     /// Volume/bind mounts (e.g., "./data:/app/data")
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub volumes: Vec<String>,
+    pub volumes: Vec<Entry>,
     /// Environment variables
-    #[serde(default, skip_serializing_if = "IndexMap::is_empty")]
+    #[serde(
+        default,
+        deserialize_with = "syntax::environment",
+        skip_serializing_if = "IndexMap::is_empty"
+    )]
     pub environment: IndexMap<String, Value>,
     /// Labels
-    #[serde(default, skip_serializing_if = "IndexMap::is_empty")]
+    #[serde(
+        default,
+        deserialize_with = "syntax::labels",
+        skip_serializing_if = "IndexMap::is_empty"
+    )]
     pub labels: IndexMap<String, String>,
 
     /// Networks this service belongs to
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub networks: Vec<String>,
+    #[serde(default, skip_serializing_if = "Names::is_empty")]
+    pub networks: Names,
 
     /// All unmodeled keys go here to be preserved when writing back (raw-merge)
     #[serde(flatten)]
@@ -85,12 +101,12 @@ impl Default for ComposeService {
             build: None,
             command: None,
             entrypoint: None,
-            depends_on: Vec::new(),
+            depends_on: Names::default(),
             ports: Vec::new(),
             volumes: Vec::new(),
             environment: IndexMap::new(),
             labels: IndexMap::new(),
-            networks: Vec::new(),
+            networks: Names::default(),
             extras: IndexMap::new(),
         }
     }
@@ -109,19 +125,19 @@ impl ComposeService {
     /// Get the first port mapping's external port, if any.
     pub fn first_external_port(&self) -> Option<String> {
         self.ports.first().and_then(|p| {
-            let parts: Vec<&str> = p.split(':').collect();
-            parts.first().map(|s| s.to_string())
+            let port = p.to_string();
+            port.split(':').next().map(str::to_string)
         })
     }
 
     /// Add a port mapping in "host:container" format.
     pub fn add_port(&mut self, host: &str, container: &str) {
-        self.ports.push(format!("{}:{}", host, container));
+        self.ports.push(format!("{}:{}", host, container).into());
     }
 
     /// Add a volume/bind mount in "host:container" format.
     pub fn add_volume(&mut self, host: &str, container: &str) {
-        self.volumes.push(format!("{}:{}", host, container));
+        self.volumes.push(format!("{}:{}", host, container).into());
     }
 
     /// Add an environment variable.
@@ -146,9 +162,9 @@ pub struct Network {
     /// Network driver (e.g., "bridge", "overlay")
     #[serde(skip_serializing_if = "Option::is_none")]
     pub driver: Option<String>,
-    /// Whether this is an external network
+    /// Whether this is an external network: a bool, or the legacy `{ name: ... }` map
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub external: Option<bool>,
+    pub external: Option<Value>,
     /// IPAM configuration
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ipam: Option<Value>,
@@ -186,9 +202,17 @@ impl Network {
     pub fn external(name: &str) -> Self {
         Self {
             name: name.to_string(),
-            external: Some(true),
+            external: Some(Value::Bool(true)),
             driver: None,
             ..Default::default()
+        }
+    }
+
+    pub fn is_external(&self) -> bool {
+        match &self.external {
+            Some(Value::Bool(external)) => *external,
+            Some(Value::Object(_)) => true,
+            _ => false,
         }
     }
 

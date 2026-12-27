@@ -13,12 +13,12 @@ mod imp {
     <interface>
       <template class="StacksPlanReviewPage" parent="AdwNavigationPage">
         <child>
-          <object class="gtk_box">
+          <object class="GtkBox">
             <property name="orientation">vertical</property>
             <child>
-              <object class="adw_header_bar">
+              <object class="AdwHeaderBar">
                 <child type="end">
-                  <object class="gtk_button" id="deploy_button">
+                  <object class="GtkButton" id="deploy_button">
                     <property name="label">Deploy Plan</property>
                     <property name="css-classes">suggested-action</property>
                   </object>
@@ -26,10 +26,10 @@ mod imp {
               </object>
             </child>
             <child>
-              <object class="gtk_scrolled_window">
+              <object class="GtkScrolledWindow">
                 <property name="vexpand">true</property>
                 <child>
-                  <object class="sourceview_view" id="source_view">
+                  <object class="GtkSourceView" id="source_view">
                     <property name="editable">false</property>
                     <property name="monospace">true</property>
                     <property name="show-line-numbers">true</property>

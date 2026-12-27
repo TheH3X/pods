@@ -13,12 +13,12 @@ mod imp {
     <interface>
       <template class="StacksComposeServiceEditorPage" parent="AdwNavigationPage">
         <child>
-          <object class="gtk_box">
+          <object class="GtkBox">
             <property name="orientation">vertical</property>
             <child>
-              <object class="adw_header_bar">
+              <object class="AdwHeaderBar">
                 <child type="end">
-                  <object class="gtk_button" id="save_button">
+                  <object class="GtkButton" id="save_button">
                     <property name="label">Apply</property>
                     <property name="css-classes">suggested-action</property>
                   </object>
@@ -26,31 +26,31 @@ mod imp {
               </object>
             </child>
             <child>
-              <object class="gtk_scrolled_window">
+              <object class="GtkScrolledWindow">
                 <property name="hscrollbar-policy">never</property>
                 <property name="vexpand">true</property>
                 <child>
-                  <object class="adw_clamp">
+                  <object class="AdwClamp">
                     <property name="maximum-size">800</property>
                     <child>
-                      <object class="adw_preferences_page">
+                      <object class="AdwPreferencesPage">
 
                         <!-- General section -->
                         <child>
-                          <object class="adw_preferences_group">
+                          <object class="AdwPreferencesGroup">
                             <property name="title">General</property>
                             <child>
-                              <object class="gtk_box">
+                              <object class="GtkBox">
                                 <property name="orientation">horizontal</property>
                                 <property name="spacing">8</property>
                                 <child>
-                                  <object class="adw_entry_row" id="image_entry">
+                                  <object class="AdwEntryRow" id="image_entry">
                                     <property name="title">Image</property>
                                     <property name="hexpand">true</property>
                                   </object>
                                 </child>
                                 <child>
-                                  <object class="gtk_button" id="auto_populate_button">
+                                  <object class="GtkButton" id="auto_populate_button">
                                     <property name="icon-name">edit-find-symbolic</property>
                                     <property name="tooltip-text">Fetch image config and auto-populate ports/volumes</property>
                                     <property name="valign">center</property>
@@ -60,12 +60,12 @@ mod imp {
                               </object>
                             </child>
                             <child>
-                              <object class="adw_entry_row" id="container_name_entry">
+                              <object class="AdwEntryRow" id="container_name_entry">
                                 <property name="title">Container Name</property>
                               </object>
                             </child>
                             <child>
-                              <object class="adw_combo_row" id="restart_combo">
+                              <object class="AdwComboRow" id="restart_combo">
                                 <property name="title">Restart Policy</property>
                               </object>
                             </child>
@@ -74,17 +74,17 @@ mod imp {
 
                         <!-- Ports section -->
                         <child>
-                          <object class="adw_preferences_group">
+                          <object class="AdwPreferencesGroup">
                             <property name="title">Ports</property>
                             <property name="description">Map host ports to container ports</property>
                             <child>
-                              <object class="gtk_list_box" id="ports_list_box">
+                              <object class="GtkListBox" id="ports_list_box">
                                 <property name="selection-mode">none</property>
                                 <property name="css-classes">boxed-list</property>
                               </object>
                             </child>
                             <child>
-                              <object class="gtk_button" id="add_port_button">
+                              <object class="GtkButton" id="add_port_button">
                                 <property name="label">Add Port Mapping</property>
                                 <property name="margin-top">8</property>
                                 <property name="halign">start</property>
@@ -96,17 +96,17 @@ mod imp {
 
                         <!-- Volumes section -->
                         <child>
-                          <object class="adw_preferences_group">
+                          <object class="AdwPreferencesGroup">
                             <property name="title">Volumes</property>
                             <property name="description">Bind mounts and named volumes</property>
                             <child>
-                              <object class="gtk_list_box" id="volumes_list_box">
+                              <object class="GtkListBox" id="volumes_list_box">
                                 <property name="selection-mode">none</property>
                                 <property name="css-classes">boxed-list</property>
                               </object>
                             </child>
                             <child>
-                              <object class="gtk_button" id="add_volume_button">
+                              <object class="GtkButton" id="add_volume_button">
                                 <property name="label">Add Volume</property>
                                 <property name="margin-top">8</property>
                                 <property name="halign">start</property>
@@ -118,17 +118,17 @@ mod imp {
 
                         <!-- Environment section -->
                         <child>
-                          <object class="adw_preferences_group">
+                          <object class="AdwPreferencesGroup">
                             <property name="title">Environment</property>
                             <property name="description">Container environment variables</property>
                             <child>
-                              <object class="gtk_list_box" id="env_list_box">
+                              <object class="GtkListBox" id="env_list_box">
                                 <property name="selection-mode">none</property>
                                 <property name="css-classes">boxed-list</property>
                               </object>
                             </child>
                             <child>
-                              <object class="gtk_button" id="add_env_button">
+                              <object class="GtkButton" id="add_env_button">
                                 <property name="label">Add Variable</property>
                                 <property name="margin-top">8</property>
                                 <property name="halign">start</property>
@@ -140,28 +140,28 @@ mod imp {
 
                         <!-- Labels section -->
                         <child>
-                          <object class="adw_preferences_group">
+                          <object class="AdwPreferencesGroup">
                             <property name="title">Labels</property>
-                            <property name="description">Container labels (including dashboard &amp; proxy profiles)</property>
+                            <property name="description">Container labels (including dashboard &amp;amp; proxy profiles)</property>
                             <child>
-                              <object class="gtk_list_box" id="labels_list_box">
+                              <object class="GtkListBox" id="labels_list_box">
                                 <property name="selection-mode">none</property>
                                 <property name="css-classes">boxed-list</property>
                               </object>
                             </child>
                             <child>
-                              <object class="gtk_box">
+                              <object class="GtkBox">
                                 <property name="orientation">horizontal</property>
                                 <property name="spacing">8</property>
                                 <property name="margin-top">8</property>
                                 <child>
-                                  <object class="gtk_button" id="add_label_button">
+                                  <object class="GtkButton" id="add_label_button">
                                     <property name="label">Add Label</property>
                                     <property name="css-classes">flat</property>
                                   </object>
                                 </child>
                                 <child>
-                                  <object class="gtk_menu_button" id="profile_menu_button">
+                                  <object class="GtkMenuButton" id="profile_menu_button">
                                     <property name="label">Apply Profile…</property>
                                     <property name="css-classes">flat</property>
                                   </object>
@@ -173,11 +173,11 @@ mod imp {
 
                         <!-- Extras section -->
                         <child>
-                          <object class="adw_preferences_group">
+                          <object class="AdwPreferencesGroup">
                             <property name="title">Extra Fields</property>
                             <property name="description">Unmodeled compose keys (preserved on write)</property>
                             <child>
-                              <object class="gtk_list_box" id="extras_list_box">
+                              <object class="GtkListBox" id="extras_list_box">
                                 <property name="selection-mode">none</property>
                                 <property name="css-classes">boxed-list</property>
                               </object>
