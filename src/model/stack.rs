@@ -1,11 +1,14 @@
+use std::cell::OnceCell;
+use std::collections::HashMap;
+use std::path::PathBuf;
+
+use gtk::gio::prelude::*;
 use gtk::glib;
 use gtk::glib::Properties;
-use gtk::glib::prelude::*;
 use gtk::glib::subclass::prelude::*;
-use gtk::subclass::prelude::*;
-use std::cell::OnceCell;
 
 use crate::compose::models::StackLayout;
+use crate::model;
 
 mod imp {
     use super::*;
@@ -15,14 +18,17 @@ mod imp {
     pub(crate) struct Stack {
         #[property(get, set)]
         pub(super) name: std::cell::RefCell<String>,
-        #[property(get, set, construct_only)]
+        #[property(get)]
         pub(super) service_list: OnceCell<crate::model::ComposeServiceList>,
-        #[property(get, set, construct_only)]
+        #[property(get)]
         pub(super) network_list: OnceCell<crate::model::DockerNetworkList>,
         #[property(get, set, nullable)]
         pub(super) root_path: std::cell::RefCell<Option<String>>,
         #[property(get, set, nullable)]
         pub(super) layout_type: std::cell::RefCell<Option<String>>,
+        /// Why (part of) the stack could not be read.
+        #[property(get, set, nullable)]
+        pub(super) error: std::cell::RefCell<Option<String>>,
         #[property(get, set)]
         pub(super) service_count: std::cell::Cell<u32>,
         #[property(get, set)]
@@ -82,10 +88,12 @@ impl Stack {
             StackLayout::Flat => "flat".to_string(),
             StackLayout::Nested => "nested".to_string(),
         }));
+        obj.set_error(dto.error.clone());
         obj.set_service_count(dto.services.len() as u32);
 
         obj.service_list().update_from_dtos(dto.services.clone());
         obj.network_list().update_from_dtos(dto.networks.clone());
+        obj.link_containers(&[]);
 
         obj
     }
@@ -112,7 +120,11 @@ impl Stack {
     pub fn init_plan_state(&self) {
         if let Some(path_str) = self.root_path() {
             let path = std::path::PathBuf::from(path_str);
-            if let Ok(dto) = crate::compose::discovery::scan_stack(&path) {
+            // Files that failed to parse are missing from the scan, so don't allow editing then.
+            if let Some(dto) = crate::compose::discovery::scan_stack(&path)
+                .ok()
+                .filter(|dto| dto.error.is_none())
+            {
                 let plan = crate::compose::plan::PlanState::from_stack(&dto);
                 *self.imp().plan_state.borrow_mut() = Some(plan);
                 self.set_is_dirty(false);
@@ -146,10 +158,87 @@ impl Stack {
         self.imp().plan_state.borrow().as_ref().map(f)
     }
 
-    /// Update container status counts.
-    pub fn update_status_counts(&self, running: u32, stopped: u32, errors: u32) {
-        self.set_running_count(running);
-        self.set_stopped_count(stopped);
-        self.set_error_count(errors);
+    /// The layout as its compose representation.
+    pub fn layout(&self) -> StackLayout {
+        match self.layout_type().as_deref() {
+            Some("flat") => StackLayout::Flat,
+            _ => StackLayout::Nested,
+        }
     }
+
+    /// The compose projects of the existing containers, by the directory of their compose file.
+    pub fn projects(&self) -> HashMap<PathBuf, String> {
+        let Some(root) = self.root_path() else {
+            return HashMap::new();
+        };
+
+        self.service_list()
+            .iter::<model::ComposeService>()
+            .map(Result::unwrap)
+            .filter_map(|service| {
+                let container = service.live_container()?;
+                let dir = service.folder_path().unwrap_or_else(|| root.clone());
+                (canonical(&container.compose_working_dir()?) == canonical(&dir))
+                    .then_some((PathBuf::from(dir), container.stack_name()?))
+            })
+            .collect()
+    }
+
+    /// Link the services to their containers and update the status counts.
+    pub fn link_containers(&self, containers: &[model::Container]) {
+        let Some(root) = self.root_path() else { return };
+
+        // Docker Compose labels containers with the resolved path.
+        let root = canonical(&root);
+
+        let (mut running, mut stopped, mut errors) = (0, 0, 0);
+
+        for service in self
+            .service_list()
+            .iter::<model::ComposeService>()
+            .map(Result::unwrap)
+        {
+            let dir = service
+                .folder_path()
+                .map_or_else(|| root.clone(), |path| canonical(&path));
+
+            let container = containers
+                .iter()
+                .filter(|container| container.compose_service() == Some(service.name()))
+                .filter_map(|container| {
+                    let working_dir = canonical(&container.compose_working_dir()?);
+                    // The service may also have been started from elsewhere in the stack.
+                    working_dir
+                        .starts_with(&root)
+                        .then_some(((working_dir == dir, container.status()), container))
+                })
+                .max_by_key(|(rank, _)| *rank)
+                .map(|(_, container)| container);
+
+            service.link_container(container);
+
+            match container.map(|container| container.status()) {
+                Some(model::ContainerStatus::Running) => running += 1,
+                Some(model::ContainerStatus::Dead | model::ContainerStatus::Restarting) => {
+                    errors += 1
+                }
+                _ => stopped += 1,
+            }
+        }
+
+        if (
+            self.running_count(),
+            self.stopped_count(),
+            self.error_count(),
+        ) != (running, stopped, errors)
+        {
+            self.set_running_count(running);
+            self.set_stopped_count(stopped);
+            self.set_error_count(errors);
+        }
+    }
+}
+
+fn canonical(path: &str) -> PathBuf {
+    std::fs::canonicalize(path).unwrap_or_else(|_| PathBuf::from(path))
 }

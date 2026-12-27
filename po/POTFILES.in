@@ -9,6 +9,7 @@ src/model/abstract_container_list.rs
 src/model/action_list.rs
 src/model/action.rs
 src/model/client.rs
+src/model/compose_service.rs
 src/model/connection_manager.rs
 src/model/connection.rs
 src/model/container_details.rs
@@ -186,6 +187,8 @@ src/view/scalable_text_view_page.rs
 src/view/search_panel.blp
 src/view/search_panel.rs
 src/view/shortcuts.blp
+src/view/stack_details_page.rs
+src/view/stack_row.rs
 src/view/top_page_action_bar.blp
 src/view/top_page.blp
 src/view/top_page.rs

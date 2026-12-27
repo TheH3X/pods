@@ -36,7 +36,8 @@ pub enum IssueType {
 pub fn check_bind_portability(service: &ComposeService, stack_root: &Path) -> PortabilityReport {
     let mut issues = Vec::new();
 
-    for volume_spec in &service.volumes {
+    for volume in &service.volumes {
+        let volume_spec = &volume.to_string();
         // Parse the volume spec — format is typically "host:container[:options]"
         let parts: Vec<&str> = volume_spec.splitn(3, ':').collect();
         if parts.len() < 2 {
@@ -149,13 +150,14 @@ pub fn rewrite_to_appdata(volume_spec: &str, _service_name: &str) -> Option<Stri
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use super::*;
     use crate::compose::models::ComposeService;
-    use std::path::Path;
 
     fn make_service_with_volumes(name: &str, volumes: &[&str]) -> ComposeService {
         let mut svc = ComposeService::new(name, "nginx:latest");
-        svc.volumes = volumes.iter().map(|v| v.to_string()).collect();
+        svc.volumes = volumes.iter().map(|v| v.to_string().into()).collect();
         svc
     }
 

@@ -11,7 +11,7 @@ mod imp {
     <interface>
       <template class="StacksComposeEnvRow" parent="GtkListBoxRow">
         <child>
-          <object class="gtk_box">
+          <object class="GtkBox">
             <property name="orientation">horizontal</property>
             <property name="spacing">12</property>
             <property name="margin-top">12</property>
@@ -19,18 +19,18 @@ mod imp {
             <property name="margin-start">12</property>
             <property name="margin-end">12</property>
             <child>
-              <object class="gtk_entry" id="key_entry">
+              <object class="GtkEntry" id="key_entry">
                 <property name="placeholder-text">Key</property>
                 <property name="hexpand">true</property>
               </object>
             </child>
             <child>
-              <object class="gtk_label">
+              <object class="GtkLabel">
                 <property name="label">=</property>
               </object>
             </child>
             <child>
-              <object class="gtk_entry" id="value_entry">
+              <object class="GtkEntry" id="value_entry">
                 <property name="placeholder-text">Value</property>
                 <property name="hexpand">true</property>
               </object>

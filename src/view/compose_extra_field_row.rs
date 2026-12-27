@@ -11,7 +11,7 @@ mod imp {
     <interface>
       <template class="StacksComposeExtraFieldRow" parent="GtkListBoxRow">
         <child>
-          <object class="gtk_box">
+          <object class="GtkBox">
             <property name="orientation">horizontal</property>
             <property name="spacing">12</property>
             <property name="margin-top">12</property>
@@ -19,7 +19,7 @@ mod imp {
             <property name="margin-start">12</property>
             <property name="margin-end">12</property>
             <child>
-              <object class="gtk_label" id="field_label">
+              <object class="GtkLabel" id="field_label">
                 <property name="hexpand">true</property>
                 <property name="halign">start</property>
               </object>

@@ -1,8 +1,15 @@
+use std::path::Path;
+
 use gtk::glib;
 use gtk::glib::Properties;
 use gtk::glib::subclass::prelude::*;
 use gtk::prelude::*;
 use gtk::subclass::prelude::*;
+
+use crate::compose::cli;
+use crate::compose::cli::ComposeAction;
+use crate::rt;
+use crate::utils;
 
 mod imp {
     use super::*;
@@ -79,7 +86,7 @@ mod imp {
                             <property name="halign">start</property>
                             <child>
                               <object class="GtkButton" id="compose_up_button">
-                                <property name="css-classes">suggested-action pill</property>
+                                <property name="css-classes">suggested-action&#10;pill</property>
                                 <child>
                                   <object class="GtkBox">
                                     <property name="orientation">horizontal</property>
@@ -100,7 +107,7 @@ mod imp {
                             </child>
                             <child>
                               <object class="GtkButton" id="compose_down_button">
-                                <property name="css-classes">destructive-action pill</property>
+                                <property name="css-classes">destructive-action&#10;pill</property>
                                 <child>
                                   <object class="GtkBox">
                                     <property name="orientation">horizontal</property>
@@ -200,6 +207,8 @@ mod imp {
         #[template_child]
         pub(super) services_list_box: gtk::TemplateChild<gtk::ListBox>,
         #[template_child]
+        pub(super) networks_group: gtk::TemplateChild<adw::PreferencesGroup>,
+        #[template_child]
         pub(super) networks_list_box: gtk::TemplateChild<gtk::ListBox>,
         #[template_child]
         pub(super) topology_view: gtk::TemplateChild<crate::view::NetworkTopologyView>,
@@ -250,81 +259,22 @@ mod imp {
             self.compose_up_button.connect_clicked(glib::clone!(
                 #[weak(rename_to = page)]
                 self,
-                move |_| {
-                    if let Some(stack) = page.obj().stack() {
-                        if let Some(path) = stack.root_path() {
-                            log::info!("Starting stack: {}", stack.name());
-                            let path_clone = path.clone();
-                            crate::rt::Promise::new(async move {
-                                crate::compose::cli::run_compose_command(
-                                    std::path::Path::new(&path_clone),
-                                    crate::compose::cli::ComposeAction::Up {
-                                        detach: true,
-                                        build: false,
-                                    },
-                                    None,
-                                )
-                                .await
-                            })
-                            .defer(move |res| match res {
-                                Ok(_) => log::info!("Stack started successfully"),
-                                Err(e) => log::error!("Failed to start stack: {}", e),
-                            });
-                        }
-                    }
-                }
+                move |_| page.run(ComposeAction::Up {
+                    detach: true,
+                    build: false,
+                })
             ));
-
             self.compose_down_button.connect_clicked(glib::clone!(
                 #[weak(rename_to = page)]
                 self,
-                move |_| {
-                    if let Some(stack) = page.obj().stack() {
-                        if let Some(path) = stack.root_path() {
-                            log::info!("Stopping stack: {}", stack.name());
-                            let path_clone = path.clone();
-                            crate::rt::Promise::new(async move {
-                                crate::compose::cli::run_compose_command(
-                                    std::path::Path::new(&path_clone),
-                                    crate::compose::cli::ComposeAction::Down {
-                                        remove_volumes: false,
-                                    },
-                                    None,
-                                )
-                                .await
-                            })
-                            .defer(move |res| match res {
-                                Ok(_) => log::info!("Stack stopped successfully"),
-                                Err(e) => log::error!("Failed to stop stack: {}", e),
-                            });
-                        }
-                    }
-                }
+                move |_| page.run(ComposeAction::Down {
+                    remove_volumes: false,
+                })
             ));
-
             self.compose_pull_button.connect_clicked(glib::clone!(
                 #[weak(rename_to = page)]
                 self,
-                move |_| {
-                    if let Some(stack) = page.obj().stack() {
-                        if let Some(path) = stack.root_path() {
-                            log::info!("Pulling images for stack: {}", stack.name());
-                            let path_clone = path.clone();
-                            crate::rt::Promise::new(async move {
-                                crate::compose::cli::run_compose_command(
-                                    std::path::Path::new(&path_clone),
-                                    crate::compose::cli::ComposeAction::Pull,
-                                    None,
-                                )
-                                .await
-                            })
-                            .defer(move |res| match res {
-                                Ok(_) => log::info!("Stack pulled successfully"),
-                                Err(e) => log::error!("Failed to pull stack: {}", e),
-                            });
-                        }
-                    }
-                }
+                move |_| page.run(ComposeAction::Pull)
             ));
 
             self.edit_button.connect_clicked(glib::clone!(
@@ -347,6 +297,75 @@ mod imp {
     impl adw::subclass::navigation_page::NavigationPageImpl for StackDetailsPage {}
 
     impl StackDetailsPage {
+        /// Run a compose command for the whole stack and tell the user how it went.
+        fn run(&self, action: ComposeAction) {
+            let Some(stack) = self.obj().stack() else {
+                return;
+            };
+            let Some(root_path) = stack.root_path() else {
+                return;
+            };
+            let layout = stack.layout();
+            let projects = stack.projects();
+            let name = stack.name();
+            let (success, failure) = match action {
+                ComposeAction::Up { .. } => (
+                    gettext!("Stack “{}” started", name),
+                    gettext!("Error starting stack “{}”", name),
+                ),
+                ComposeAction::Down { .. } => (
+                    gettext!("Stack “{}” stopped", name),
+                    gettext!("Error stopping stack “{}”", name),
+                ),
+                _ => (
+                    gettext!("Images of stack “{}” pulled", name),
+                    gettext!("Error pulling images of stack “{}”", name),
+                ),
+            };
+
+            // Outlives this page, which may be closed before the command has finished.
+            let navigation_view = utils::navigation_view(&*self.obj());
+
+            self.set_actions_sensitive(false);
+            let page = self.obj().downgrade();
+
+            rt::Promise::new(async move {
+                cli::run_stack_command(Path::new(&root_path), &layout, &projects, action).await
+            })
+            .defer(glib::clone!(
+                #[strong]
+                page,
+                #[weak]
+                navigation_view,
+                move |result| {
+                    if let Some(page) = page.upgrade() {
+                        page.imp().set_actions_sensitive(true);
+                    }
+
+                    if let Err(ref e) = result {
+                        log::error!("{failure}: {e}");
+                    }
+                    if navigation_view.root().is_none() {
+                        return;
+                    }
+                    match result {
+                        Ok(()) => utils::show_toast(&navigation_view, utils::escape(&success)),
+                        Err(e) => utils::show_error_toast(
+                            &navigation_view,
+                            &utils::escape(&failure),
+                            &utils::escape(&e.to_string()),
+                        ),
+                    }
+                }
+            ));
+        }
+
+        fn set_actions_sensitive(&self, sensitive: bool) {
+            self.compose_up_button.set_sensitive(sensitive);
+            self.compose_down_button.set_sensitive(sensitive);
+            self.compose_pull_button.set_sensitive(sensitive);
+        }
+
         fn set_stack(&self, value: Option<&crate::model::Stack>) {
             if self.obj().stack().as_ref() == value {
                 return;
@@ -396,12 +415,7 @@ mod imp {
                         });
 
                     // Show/hide networks group based on emptiness
-                    let group = self
-                        .networks_list_box
-                        .parent()
-                        .unwrap()
-                        .downcast::<adw::PreferencesGroup>()
-                        .unwrap();
+                    let group = self.networks_group.get();
                     group.set_visible(network_list.len() > 0);
                     network_list.connect_items_changed(move |model, _, _, _| {
                         group.set_visible(model.n_items() > 0);

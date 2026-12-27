@@ -10,6 +10,8 @@ mod config;
 mod engine;
 mod model;
 mod rt;
+#[cfg(test)]
+mod test;
 mod view;
 mod widget;
 

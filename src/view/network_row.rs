@@ -13,7 +13,7 @@ mod imp {
     <interface>
       <template class="StacksNetworkRow" parent="GtkListBoxRow">
         <child>
-          <object class="gtk_box">
+          <object class="GtkBox">
             <property name="orientation">horizontal</property>
             <property name="spacing">12</property>
             <property name="margin-top">12</property>
@@ -23,7 +23,7 @@ mod imp {
 
             <!-- Network icon -->
             <child>
-              <object class="gtk_image">
+              <object class="GtkImage">
                 <property name="icon-name">network-workgroup-symbolic</property>
                 <property name="pixel-size">24</property>
                 <property name="valign">center</property>
@@ -33,32 +33,32 @@ mod imp {
 
             <!-- Name and info -->
             <child>
-              <object class="gtk_box">
+              <object class="GtkBox">
                 <property name="orientation">vertical</property>
                 <property name="hexpand">true</property>
                 <property name="spacing">2</property>
                 <property name="valign">center</property>
                 <child>
-                  <object class="gtk_label" id="name_label">
+                  <object class="GtkLabel" id="name_label">
                     <property name="halign">start</property>
                     <property name="css-classes">heading</property>
                     <property name="ellipsize">end</property>
                   </object>
                 </child>
                 <child>
-                  <object class="gtk_box">
+                  <object class="GtkBox">
                     <property name="orientation">horizontal</property>
                     <property name="spacing">6</property>
                     <child>
-                      <object class="gtk_label" id="driver_label">
+                      <object class="GtkLabel" id="driver_label">
                         <property name="halign">start</property>
-                        <property name="css-classes">dim-label caption</property>
+                        <property name="css-classes">dim-label&#10;caption</property>
                       </object>
                     </child>
                     <child>
-                      <object class="gtk_label" id="subnet_label">
+                      <object class="GtkLabel" id="subnet_label">
                         <property name="halign">start</property>
-                        <property name="css-classes">dim-label caption</property>
+                        <property name="css-classes">dim-label&#10;caption</property>
                         <property name="visible">false</property>
                       </object>
                     </child>
@@ -69,7 +69,7 @@ mod imp {
 
             <!-- External badge -->
             <child>
-              <object class="gtk_label" id="external_badge">
+              <object class="GtkLabel" id="external_badge">
                 <property name="label">External</property>
                 <property name="halign">end</property>
                 <property name="valign">center</property>
@@ -80,7 +80,7 @@ mod imp {
 
             <!-- Connected services count -->
             <child>
-              <object class="gtk_label" id="connected_services_label">
+              <object class="GtkLabel" id="connected_services_label">
                 <property name="halign">end</property>
                 <property name="valign">center</property>
                 <property name="css-classes">dim-label</property>

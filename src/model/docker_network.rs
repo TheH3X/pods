@@ -56,7 +56,7 @@ impl DockerNetwork {
     pub fn from_dto(dto: &crate::compose::models::Network) -> Self {
         let obj = Self::new(&dto.name);
         obj.set_driver(dto.driver.clone());
-        obj.set_is_external(dto.external.unwrap_or(false));
+        obj.set_is_external(dto.is_external());
         obj.set_subnet(dto.subnet());
         obj
     }

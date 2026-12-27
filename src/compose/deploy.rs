@@ -1,12 +1,18 @@
-use anyhow::{Context, Result};
-use indexmap::IndexMap;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
+use std::path::PathBuf;
+
+use anyhow::Context;
+use anyhow::Result;
+use indexmap::IndexMap;
 
 use super::backup;
-use super::models::{ComposeService, Network, StackLayout};
+use super::models::ComposeService;
+use super::models::Network;
+use super::models::StackLayout;
 use super::plan::PlanState;
-use super::yaml_io::{self, ComposeFile};
+use super::yaml_io::ComposeFile;
+use super::yaml_io::{self};
 
 /// Deployment options controlling how the plan state is written to disk.
 #[derive(Debug, Clone)]
@@ -103,7 +109,7 @@ pub fn build_service_doc(
 
     // Only include networks that this service references
     let mut networks = IndexMap::new();
-    for net_name in &service.networks {
+    for net_name in service.networks.iter() {
         if let Some(net) = all_networks.get(net_name) {
             networks.insert(net_name.clone(), net.clone());
         }

@@ -1,6 +1,8 @@
 use indexmap::IndexMap;
 
-use super::models::{ComposeService, Network, Stack};
+use super::models::ComposeService;
+use super::models::Network;
+use super::models::Stack;
 
 /// Represents an in-memory editing session for a stack.
 /// Tracks changes against the on-disk state and produces diffs.
@@ -279,6 +281,7 @@ impl PlanState {
 mod tests {
     use super::*;
     use crate::compose::models::ComposeService;
+    use crate::compose::models::StackLayout;
 
     fn make_stack_with_services(names: &[&str]) -> Stack {
         let services = names
@@ -291,6 +294,7 @@ mod tests {
             layout: StackLayout::Flat,
             services,
             networks: vec![],
+            error: None,
         }
     }
 
