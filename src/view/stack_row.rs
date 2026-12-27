@@ -155,21 +155,12 @@ mod imp {
                     .sync_create()
                     .build();
 
-                if let Some(error) = stack.error() {
-                    self.subtitle_label
-                        .set_label(&gettext("Some compose files could not be read"));
-                    self.subtitle_label.set_css_classes(&["error", "caption"]);
-                    self.obj().set_tooltip_text(Some(&error));
-                } else {
-                    // Build subtitle from service count and layout
-                    let service_count = stack.service_count();
-                    self.subtitle_label.set_label(&format!(
-                        "{} service{} · {} layout",
-                        service_count,
-                        if service_count == 1 { "" } else { "s" },
-                        stack.layout_type().unwrap_or_default(),
-                    ));
-                }
+                self.update_subtitle(stack);
+                stack.connect_layout_type_notify(glib::clone!(
+                    #[weak(rename_to = row)]
+                    self,
+                    move |stack| row.update_subtitle(stack)
+                ));
 
                 // Status badges
                 for (property, badge) in [
@@ -191,6 +182,27 @@ mod imp {
             }
 
             self.stack.set(value);
+        }
+
+        fn update_subtitle(&self, stack: &crate::model::Stack) {
+            let error = stack.error();
+            self.obj().set_tooltip_text(error.as_deref());
+
+            if error.is_some() {
+                self.subtitle_label
+                    .set_label(&gettext("Some compose files have problems"));
+                self.subtitle_label.set_css_classes(&["error", "caption"]);
+                return;
+            }
+
+            // Build subtitle from service count and layout
+            let service_count = stack.service_count();
+            self.subtitle_label.set_label(&format!(
+                "{} service{} · {} layout",
+                service_count,
+                if service_count == 1 { "" } else { "s" },
+                stack.layout_type().unwrap_or_default(),
+            ));
         }
     }
 }

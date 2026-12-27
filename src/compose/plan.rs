@@ -85,6 +85,9 @@ impl PlanState {
                     let mut new_svc = svc.clone();
                     new_svc.name = new_name.clone();
                     new_svc.container_name = None; // Clear container name to avoid conflict
+                    // The copy gets its own place on disk.
+                    new_svc.compose_file = None;
+                    new_svc.folder_path = None;
                     self.working.services.insert(new_name, new_svc);
                 }
             }
@@ -264,6 +267,11 @@ impl PlanState {
     /// Commit working state as new original (after successful deploy).
     pub fn commit(&mut self) {
         self.original = self.working.clone();
+    }
+
+    /// The file that a service was read from.
+    pub fn source(&self, name: &str) -> Option<&std::path::PathBuf> {
+        self.original.services.get(name)?.compose_file.as_ref()
     }
 
     /// Get a service from the working copy.

@@ -3,6 +3,8 @@ use chrono::Local;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use super::discovery;
+
 /// Backup directory name inside the stack root.
 const BACKUP_DIR: &str = ".stacks-backups";
 
@@ -39,53 +41,37 @@ pub fn create_snapshot(stack_path: &Path) -> Result<PathBuf> {
     Ok(backup_dir)
 }
 
-/// Copy all compose-related files from the stack to the backup directory.
+/// Copy all compose files of the stack, and the `.env` files next to them, to the same place in the
+/// other directory.
 fn copy_compose_files(src: &Path, dest: &Path) -> Result<()> {
-    // Copy root-level compose files
-    for name in &["docker-compose.yml", "compose.yml", ".env"] {
-        let src_file = src.join(name);
-        if src_file.exists() {
-            let dest_file = dest.join(name);
-            fs::copy(&src_file, &dest_file).with_context(|| {
-                format!(
-                    "Failed to copy {} to {}",
-                    src_file.display(),
-                    dest_file.display()
-                )
-            })?;
-        }
-    }
+    let mut files: Vec<PathBuf> = discovery::source_files(src)
+        .into_iter()
+        .flat_map(|file| [file.with_file_name(".env"), file])
+        .chain([src.join(".env")])
+        .collect();
+    files.sort();
+    files.dedup();
 
-    // Copy service subdirectory compose files (for nested layout)
-    if let Ok(entries) = fs::read_dir(src) {
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.is_dir()
-                && !path
-                    .file_name()
-                    .map_or(false, |n| n.to_string_lossy().starts_with('.'))
-            {
-                let compose_file = path.join("compose.yml");
-                if compose_file.exists() {
-                    let service_name = path.file_name().unwrap().to_string_lossy();
-                    let dest_service_dir = dest.join(service_name.as_ref());
-                    fs::create_dir_all(&dest_service_dir)?;
-                    fs::copy(&compose_file, dest_service_dir.join("compose.yml"))?;
-                }
-
-                // Also copy docker-compose.yml in subdirs
-                let docker_compose_file = path.join("docker-compose.yml");
-                if docker_compose_file.exists() {
-                    let service_name = path.file_name().unwrap().to_string_lossy();
-                    let dest_service_dir = dest.join(service_name.as_ref());
-                    fs::create_dir_all(&dest_service_dir)?;
-                    fs::copy(
-                        &docker_compose_file,
-                        dest_service_dir.join("docker-compose.yml"),
-                    )?;
-                }
-            }
+    for src_file in files {
+        // Included files may be outside of the stack. Those are never written.
+        let Ok(relative) = src_file.strip_prefix(src) else {
+            continue;
+        };
+        if !src_file.exists() {
+            continue;
         }
+
+        let dest_file = dest.join(relative);
+        if let Some(dir) = dest_file.parent() {
+            fs::create_dir_all(dir)?;
+        }
+        fs::copy(&src_file, &dest_file).with_context(|| {
+            format!(
+                "Failed to copy {} to {}",
+                src_file.display(),
+                dest_file.display()
+            )
+        })?;
     }
 
     Ok(())
@@ -187,6 +173,27 @@ mod tests {
 
         let snapshot = create_snapshot(tmp.path()).unwrap();
         assert!(snapshot.join("docker-compose.yml").exists());
+    }
+
+    #[test]
+    fn test_snapshot_has_included_files() {
+        let tmp = TempDir::new().unwrap();
+        let stack = tmp.path().join("stack");
+        for (file, content) in [
+            ("compose.yaml", "include: [web/app.yml, ../shared.yml]"),
+            ("web/app.yml", "services: { web: { image: x } }"),
+            ("web/.env", "A=1"),
+            ("../shared.yml", "services: { db: { image: x } }"),
+        ] {
+            let path = stack.join(file);
+            fs::create_dir_all(stack.join("web")).unwrap();
+            fs::write(path, content).unwrap();
+        }
+
+        let snapshot = create_snapshot(&stack).unwrap();
+        for file in ["compose.yaml", "web/app.yml", "web/.env"] {
+            assert!(snapshot.join(file).exists(), "{file}");
+        }
     }
 
     #[test]

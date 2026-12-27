@@ -25,7 +25,7 @@ fn test_stack_pages_open() {
     }
     crate::init();
 
-    for fixture in ["flat_stack", "nested_stack"] {
+    for fixture in ["flat_stack", "modular_stack", "nested_stack"] {
         let stack = stack(fixture);
 
         view::StackRow::new().set_stack(Some(&stack));

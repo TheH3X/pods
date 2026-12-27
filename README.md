@@ -6,7 +6,7 @@ Stacks focuses on the self-hosted / homelab workflow: discover your docker-stack
 
 ## Features
 
-- 📂 **Stack Discovery** — scan any directory following the flat (`docker-compose.yml`) or nested (per-service folders) layout convention
+- 📂 **Stack Discovery** — scan any directory following the flat (`docker-compose.yml`), nested (per-service folders) or modular (a parent file that includes those of the service folders) layout convention
 - 📋 **Stacks Panel** — sidebar view with stack list, service counts, and running/stopped status badges
 - 🔍 **Stack Details** — services list, networks, Start/Stop/Pull actions via `docker compose`
 - ✏️ **Stack Editor** — edit service definitions and review a plan before deploying

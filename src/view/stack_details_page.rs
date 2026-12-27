@@ -1,5 +1,7 @@
 use std::path::Path;
 
+use adw::prelude::*;
+use gettextrs::gettext;
 use gtk::glib;
 use gtk::glib::Properties;
 use gtk::glib::subclass::prelude::*;
@@ -8,6 +10,8 @@ use gtk::subclass::prelude::*;
 
 use crate::compose::cli;
 use crate::compose::cli::ComposeAction;
+use crate::compose::models::StackLayout;
+use crate::compose::parent;
 use crate::rt;
 use crate::utils;
 
@@ -30,6 +34,13 @@ mod imp {
                   <object class="GtkBox">
                     <property name="orientation">horizontal</property>
                     <property name="spacing">6</property>
+                    <child>
+                      <object class="GtkButton" id="create_parent_button">
+                        <property name="icon-name">merge-symbolic</property>
+                        <property name="tooltip-text">Create Parent File</property>
+                        <property name="visible">false</property>
+                      </object>
+                    </child>
                     <child>
                       <object class="GtkButton" id="edit_button">
                         <property name="icon-name">document-edit-symbolic</property>
@@ -219,6 +230,8 @@ mod imp {
         #[template_child]
         pub(super) compose_pull_button: gtk::TemplateChild<gtk::Button>,
         #[template_child]
+        pub(super) create_parent_button: gtk::TemplateChild<gtk::Button>,
+        #[template_child]
         pub(super) edit_button: gtk::TemplateChild<gtk::Button>,
         #[property(get, set = Self::set_stack, nullable)]
         pub(super) stack: glib::WeakRef<crate::model::Stack>,
@@ -275,6 +288,14 @@ mod imp {
                 #[weak(rename_to = page)]
                 self,
                 move |_| page.run(ComposeAction::Pull)
+            ));
+
+            self.create_parent_button.connect_clicked(glib::clone!(
+                #[weak(rename_to = page)]
+                self,
+                move |_| {
+                    glib::spawn_future_local(async move { page.create_parent_file().await });
+                }
             ));
 
             self.edit_button.connect_clicked(glib::clone!(
@@ -360,10 +381,68 @@ mod imp {
             ));
         }
 
+        /// Let the service folders be imported by a compose file in the stack's own folder.
+        async fn create_parent_file(&self) {
+            let Some(stack) = self.obj().stack() else {
+                return;
+            };
+            let Some(root_path) = stack.root_path() else {
+                return;
+            };
+
+            let dialog = adw::AlertDialog::builder()
+                .heading(gettext("Create Parent File?"))
+                .body(gettext(
+                    "A new compose.yml in the stack's folder will import the compose files of all \
+                     service folders. The project name is added to each of those files, so that \
+                     they share one Docker project.\n\nDocker names volumes after the project. If \
+                     you ran a folder on its own before, its named volumes won't be found under \
+                     the new name. Folders that are mounted as volumes aren't affected.",
+                ))
+                .build();
+            dialog.add_responses(&[
+                ("cancel", &gettext("_Cancel")),
+                ("create", &gettext("_Create")),
+            ]);
+            dialog.set_default_response(Some("cancel"));
+            dialog.set_response_appearance("create", adw::ResponseAppearance::Suggested);
+
+            if "create" != dialog.choose_future(Some(&*self.obj())).await {
+                return;
+            }
+
+            let result = parent::create_parent_file(Path::new(&root_path), &stack.projects());
+            if let Err(ref e) = result {
+                log::error!("Error creating parent file: {e:#}");
+            }
+            stack.reload();
+
+            let Some(navigation_view) = utils::try_navigation_view(&*self.obj()) else {
+                return;
+            };
+            match result {
+                Ok(_) => utils::show_toast(&navigation_view, gettext("Parent file created")),
+                Err(e) => utils::show_error_toast(
+                    &navigation_view,
+                    &gettext("Error creating parent file"),
+                    &utils::escape(&format!("{e:#}")),
+                ),
+            }
+        }
+
+        fn update_create_parent_button(&self, stack: &crate::model::Stack) {
+            self.create_parent_button.set_visible(
+                stack.layout() == StackLayout::Nested
+                    && stack.error().is_none()
+                    && stack.service_count() > 0,
+            );
+        }
+
         fn set_actions_sensitive(&self, sensitive: bool) {
             self.compose_up_button.set_sensitive(sensitive);
             self.compose_down_button.set_sensitive(sensitive);
             self.compose_pull_button.set_sensitive(sensitive);
+            self.create_parent_button.set_sensitive(sensitive);
         }
 
         fn set_stack(&self, value: Option<&crate::model::Stack>) {
@@ -381,6 +460,13 @@ mod imp {
                     .bind_property("name", &*self.stack_name_label, "label")
                     .sync_create()
                     .build();
+
+                self.update_create_parent_button(stack);
+                stack.connect_layout_type_notify(glib::clone!(
+                    #[weak(rename_to = page)]
+                    self,
+                    move |stack| page.update_create_parent_button(stack)
+                ));
 
                 // Show root path
                 if let Some(path) = stack.root_path() {

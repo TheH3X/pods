@@ -170,7 +170,7 @@ pub async fn run_stack_command(
     for file in files {
         let dir = file.parent().unwrap_or(stack_path);
         let project = projects.get(dir).cloned().or_else(|| match layout {
-            StackLayout::Flat => None,
+            StackLayout::Flat | StackLayout::Modular => None,
             StackLayout::Nested => nested_project_name(stack_path, &file),
         });
 
@@ -201,7 +201,11 @@ fn nested_project_name(stack_path: &Path, compose_file: &Path) -> Option<String>
         return None;
     }
 
-    // The same normalization that Docker Compose applies to directory names.
+    project_name(stack_path)
+}
+
+/// The project name that Docker Compose derives from a directory.
+pub(super) fn project_name(stack_path: &Path) -> Option<String> {
     let name: String = stack_path
         .file_name()?
         .to_string_lossy()

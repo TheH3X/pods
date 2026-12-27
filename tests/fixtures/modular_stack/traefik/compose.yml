@@ -1,0 +1,16 @@
+name: modular_stack
+
+services:
+  traefik:
+    image: traefik:v3
+    restart: unless-stopped
+    command:
+      - --providers.docker=true
+      - --providers.docker.exposedbydefault=false
+    ports:
+      - "80:80" # http
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - ./appdata:/data
+    networks:
+      - proxy
