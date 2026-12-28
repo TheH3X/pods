@@ -205,7 +205,6 @@ fn init() {
     view::ActionsButton::static_type();
     view::ActionsSidebar::static_type();
     view::ClientView::static_type();
-    view::ComposeEnvRow::static_type();
     view::ComposeExtraFieldRow::static_type();
     view::ComposePortRow::static_type();
     view::ComposeServiceEditorPage::static_type();

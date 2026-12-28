@@ -1,8 +1,16 @@
+use std::cell::OnceCell;
+
+use adw::prelude::*;
 use adw::subclass::prelude::*;
+use gettextrs::gettext;
+use gtk::gio;
 use gtk::glib;
 use gtk::glib::Properties;
-use gtk::glib::prelude::*;
-use gtk::prelude::*;
+
+use crate::compose::plan::ServiceEdit;
+use crate::model;
+use crate::utils;
+use crate::view;
 
 mod imp {
     use super::*;
@@ -18,11 +26,30 @@ mod imp {
             <child>
               <object class="AdwHeaderBar">
                 <child type="end">
-                  <object class="GtkButton" id="review_plan_button">
-                    <property name="label">Review Plan</property>
+                  <object class="GtkButton" id="save_button">
+                    <property name="label">Save</property>
                     <property name="css-classes">suggested-action</property>
+                    <property name="sensitive">false</property>
                   </object>
                 </child>
+                <child type="end">
+                  <object class="GtkButton" id="review_plan_button">
+                    <property name="label">Review Plan</property>
+                    <property name="sensitive">false</property>
+                  </object>
+                </child>
+                <child type="end">
+                  <object class="GtkButton" id="discard_button">
+                    <property name="icon-name">edit-undo-symbolic</property>
+                    <property name="tooltip-text">Discard Changes</property>
+                    <property name="sensitive">false</property>
+                  </object>
+                </child>
+              </object>
+            </child>
+            <child>
+              <object class="AdwBanner" id="error_banner">
+                <property name="title">Some compose files have problems, so the stack can’t be edited</property>
               </object>
             </child>
             <child>
@@ -40,6 +67,7 @@ mod imp {
                       <object class="GtkButton" id="add_service_button">
                         <property name="label">Add Service</property>
                         <property name="margin-top">12</property>
+                        <property name="sensitive">false</property>
                       </object>
                     </child>
                   </object>
@@ -58,6 +86,14 @@ mod imp {
         pub(super) add_service_button: gtk::TemplateChild<gtk::Button>,
         #[template_child]
         pub(super) review_plan_button: gtk::TemplateChild<gtk::Button>,
+        #[template_child]
+        pub(super) save_button: gtk::TemplateChild<gtk::Button>,
+        #[template_child]
+        pub(super) discard_button: gtk::TemplateChild<gtk::Button>,
+        #[template_child]
+        pub(super) error_banner: gtk::TemplateChild<adw::Banner>,
+        /// The services of the plan, which may differ from those on disk.
+        pub(super) services: OnceCell<gio::ListStore>,
         #[property(get, set = Self::set_stack, nullable)]
         pub(super) stack: glib::WeakRef<crate::model::Stack>,
     }
@@ -89,6 +125,77 @@ mod imp {
         fn property(&self, id: usize, pspec: &glib::ParamSpec) -> glib::Value {
             self.derived_property(id, pspec)
         }
+
+        fn constructed(&self) {
+            self.parent_constructed();
+
+            let services = self
+                .services
+                .get_or_init(gio::ListStore::new::<model::ComposeService>);
+            self.services_list_box.bind_model(
+                Some(services),
+                glib::clone!(
+                    #[weak(rename_to = page)]
+                    self,
+                    #[upgrade_or_panic]
+                    move |item| {
+                        let service = item.downcast_ref::<model::ComposeService>().unwrap();
+                        let row = view::StackServiceRow::new();
+                        row.set_service(Some(service));
+
+                        let name = service.name();
+                        row.remove_button().connect_clicked(glib::clone!(
+                            #[weak]
+                            page,
+                            move |_| page.remove_service(&name)
+                        ));
+                        row.upcast()
+                    }
+                ),
+            );
+            services
+                .bind_property("n-items", &*self.services_list_box, "visible")
+                .transform_to(|_, len: u32| Some(len > 0))
+                .sync_create()
+                .build();
+
+            self.services_list_box.connect_row_activated(glib::clone!(
+                #[weak(rename_to = page)]
+                self,
+                move |_, row| {
+                    if let Some(service) = row
+                        .downcast_ref::<view::StackServiceRow>()
+                        .and_then(view::StackServiceRow::service)
+                    {
+                        page.edit_service(Some(&service.name()));
+                    }
+                }
+            ));
+            self.add_service_button.connect_clicked(glib::clone!(
+                #[weak(rename_to = page)]
+                self,
+                move |_| page.edit_service(None)
+            ));
+            self.discard_button.connect_clicked(glib::clone!(
+                #[weak(rename_to = page)]
+                self,
+                move |_| {
+                    glib::spawn_future_local(async move { page.discard().await });
+                }
+            ));
+            self.review_plan_button.connect_clicked(glib::clone!(
+                #[weak(rename_to = page)]
+                self,
+                move |_| page.review()
+            ));
+            self.save_button.connect_clicked(glib::clone!(
+                #[weak(rename_to = page)]
+                self,
+                move |_| {
+                    glib::spawn_future_local(async move { page.save().await });
+                }
+            ));
+        }
     }
 
     impl WidgetImpl for StackEditorPage {}
@@ -108,16 +215,177 @@ mod imp {
                     .sync_create()
                     .build();
 
-                let service_list = stack.service_list();
-                self.services_list_box
-                    .bind_model(Some(&service_list), |item| {
-                        let service = item.downcast_ref::<crate::model::ComposeService>().unwrap();
-                        glib::Object::builder::<crate::view::ComposeServiceSummaryRow>()
-                            .property("service", service)
-                            .build()
-                            .upcast()
-                    });
+                // Edits that weren't saved are still there when the page is opened again.
+                if !stack.is_dirty() {
+                    stack.init_plan_state();
+                }
+                self.update(stack);
+                stack.connect_is_dirty_notify(glib::clone!(
+                    #[weak(rename_to = page)]
+                    self,
+                    move |stack| page.update(stack)
+                ));
             }
+        }
+
+        fn update(&self, stack: &model::Stack) {
+            let services = stack.read_plan_state(|plan| {
+                plan.working
+                    .services
+                    .iter()
+                    .map(|(name, dto)| {
+                        let service = model::ComposeService::from_dto(dto);
+                        service.set_is_dirty(plan.is_service_dirty(name));
+                        service
+                    })
+                    .collect::<Vec<_>>()
+            });
+
+            self.error_banner.set_revealed(services.is_none());
+            self.add_service_button.set_sensitive(services.is_some());
+            for button in [
+                &self.save_button,
+                &self.review_plan_button,
+                &self.discard_button,
+            ] {
+                button.set_sensitive(stack.is_dirty());
+            }
+
+            let store = self.services.get().unwrap();
+            store.splice(0, store.n_items(), &services.unwrap_or_default());
+        }
+
+        fn edit_service(&self, name: Option<&str>) {
+            if let Some(stack) = self.obj().stack() {
+                utils::navigation_view(&*self.obj())
+                    .push(&view::ComposeServiceEditorPage::new(&stack, name));
+            }
+        }
+
+        fn remove_service(&self, name: &str) {
+            let Some(stack) = self.obj().stack() else {
+                return;
+            };
+            let dependents = stack
+                .read_plan_state(|plan| plan.dependents(name).join(", "))
+                .unwrap_or_default();
+            if !dependents.is_empty() {
+                utils::show_toast(
+                    &*self.obj(),
+                    utils::escape(&gettext!(
+                        "“{}” can’t be removed, because it is needed by: {}",
+                        name,
+                        dependents
+                    )),
+                );
+                return;
+            }
+            stack.with_plan_state(|plan| plan.apply_edit(ServiceEdit::Remove(name.to_owned())));
+        }
+
+        async fn discard(&self) {
+            let Some(stack) = self.obj().stack() else {
+                return;
+            };
+            let dialog = adw::AlertDialog::builder()
+                .heading(gettext("Discard Changes?"))
+                .body(gettext(
+                    "The services will be as they are in the compose files.",
+                ))
+                .build();
+            dialog.add_responses(&[
+                ("cancel", &gettext("_Cancel")),
+                ("discard", &gettext("_Discard")),
+            ]);
+            dialog.set_default_response(Some("cancel"));
+            dialog.set_response_appearance("discard", adw::ResponseAppearance::Destructive);
+
+            if "discard" == dialog.choose_future(Some(&*self.obj())).await {
+                stack.init_plan_state();
+            }
+        }
+
+        fn review(&self) {
+            let Some(stack) = self.obj().stack() else {
+                return;
+            };
+            match stack.preview() {
+                Ok(diff) => {
+                    let review_page = view::PlanReviewPage::new();
+                    review_page.set_title(&gettext("Review Plan"));
+                    review_page.set_diff(Some(diff));
+                    review_page.save_button().connect_clicked(glib::clone!(
+                        #[weak(rename_to = page)]
+                        self,
+                        move |_| {
+                            glib::spawn_future_local(async move { page.save().await });
+                        }
+                    ));
+                    utils::navigation_view(&*self.obj()).push(&review_page);
+                }
+                Err(e) => self.show_error(&e),
+            }
+        }
+
+        /// Write the changes to the compose files and go back to where the editor was opened.
+        async fn save(&self) {
+            let Some(stack) = self.obj().stack() else {
+                return;
+            };
+            // This page isn't the visible one if the changes are saved from the review.
+            let navigation_view = utils::navigation_view(&*self.obj());
+
+            let removed = stack
+                .read_plan_state(|plan| plan.change_summary().removed)
+                .unwrap_or_default();
+            if !removed.is_empty() {
+                let dialog = adw::AlertDialog::builder()
+                    .heading(gettext("Remove Services?"))
+                    .body(gettext!(
+                        "These services will be removed from the stack: {}\n\nTheir data folders \
+                         stay, and the compose files are backed up. Containers that still run \
+                         aren’t stopped.",
+                        removed.join(", ")
+                    ))
+                    .build();
+                dialog.add_responses(&[
+                    ("cancel", &gettext("_Cancel")),
+                    ("save", &gettext("_Remove and Save")),
+                ]);
+                dialog.set_default_response(Some("cancel"));
+                dialog.set_response_appearance("save", adw::ResponseAppearance::Destructive);
+
+                if "save" != dialog.choose_future(Some(&navigation_view)).await {
+                    return;
+                }
+            }
+
+            match stack.save() {
+                Ok(()) => {
+                    utils::show_toast(
+                        &navigation_view,
+                        utils::escape(&gettext!(
+                            "Stack “{}” saved. Start it to apply the changes.",
+                            stack.name()
+                        )),
+                    );
+                    if let Some(previous_page) = navigation_view.previous_page(&*self.obj()) {
+                        navigation_view.pop_to_page(&previous_page);
+                    }
+                }
+                Err(e) => self.show_error(&e),
+            }
+        }
+
+        fn show_error(&self, e: &anyhow::Error) {
+            log::error!("Error saving stack: {e:#}");
+            // The reason and the file don't fit into a toast.
+            let dialog = adw::AlertDialog::builder()
+                .heading(gettext("Error Saving Stack"))
+                .body(format!("{e:#}"))
+                .build();
+            dialog.add_response("close", &gettext("_Close"));
+            dialog.present(Some(&utils::navigation_view(&*self.obj())));
         }
     }
 }

@@ -3,9 +3,11 @@
 use std::path::Path;
 
 use gettextrs::gettext;
+use gtk::gio;
 use gtk::prelude::*;
 
 use crate::compose::discovery;
+use crate::config;
 use crate::model;
 use crate::view;
 
@@ -25,6 +27,14 @@ fn test_stack_pages_open() {
     }
     crate::init();
 
+    // Some rows are shared with other pages, whose templates come from the installed resources.
+    let has_resources = gio::Resource::load(config::UI_RESOURCES_FILE)
+        .map(|resource| gio::resources_register(&resource))
+        .is_ok();
+    if !has_resources {
+        eprintln!("The service editor is skipped: the resources aren't installed");
+    }
+
     for fixture in ["flat_stack", "modular_stack", "nested_stack"] {
         let stack = stack(fixture);
 
@@ -38,11 +48,13 @@ fn test_stack_pages_open() {
             .and_downcast::<model::ComposeService>()
             .unwrap();
         assert_eq!(service.status_label(), gettext("Not created"));
-        view::ComposeServiceEditorPage::new().set_service(Some(&service));
+        if has_resources {
+            view::ComposeServiceEditorPage::new(&stack, None);
+            view::ComposeServiceEditorPage::new(&stack, Some(&service.name()));
+        }
     }
 
     view::PlanReviewPage::new().set_diff(Some("+added".to_owned()));
-    view::ComposeEnvRow::new();
     view::ComposeExtraFieldRow::new();
     view::ComposePortRow::new();
     view::ComposeVolumeRow::new();

@@ -11,6 +11,7 @@ use anyhow::ensure;
 use indexmap::IndexMap;
 use serde_yaml::Mapping;
 use serde_yaml::Value;
+use similar::TextDiff;
 
 use super::backup;
 use super::discovery;
@@ -80,6 +81,37 @@ pub fn write_to_disk(
     Ok(changes.into_keys().collect())
 }
 
+/// The changes that `write_to_disk` would make, as a unified diff.
+pub fn preview(stack_path: &Path, layout: &StackLayout, plan: &PlanState) -> Result<String> {
+    let changes = Changes::new(stack_path, layout, plan)?.collect()?;
+    ensure_inside(stack_path, &changes)?;
+
+    let mut diff = String::new();
+    for (path, change) in &changes {
+        let name = path.strip_prefix(stack_path)?.display().to_string();
+        let old = if change.is_new {
+            String::new()
+        } else {
+            read(path)?.0
+        };
+        let new = change.content.as_deref().unwrap_or_default();
+        let (before, after) = (format!("a/{name}"), format!("b/{name}"));
+        diff.push_str(
+            &TextDiff::from_lines(old.as_str(), new)
+                .unified_diff()
+                .header(
+                    if change.is_new { "/dev/null" } else { &before },
+                    match change.content {
+                        Some(_) => &after,
+                        None => "/dev/null",
+                    },
+                )
+                .to_string(),
+        );
+    }
+    Ok(diff)
+}
+
 /// What happens to a file.
 #[derive(Debug)]
 pub(super) struct Change {
@@ -88,7 +120,7 @@ pub(super) struct Change {
     pub(super) is_new: bool,
 }
 
-pub(super) fn write_files(stack_path: &Path, changes: &IndexMap<PathBuf, Change>) -> Result<()> {
+fn ensure_inside(stack_path: &Path, changes: &IndexMap<PathBuf, Change>) -> Result<()> {
     for path in changes.keys() {
         ensure!(
             path.starts_with(stack_path),
@@ -96,6 +128,11 @@ pub(super) fn write_files(stack_path: &Path, changes: &IndexMap<PathBuf, Change>
             path.display()
         );
     }
+    Ok(())
+}
+
+pub(super) fn write_files(stack_path: &Path, changes: &IndexMap<PathBuf, Change>) -> Result<()> {
+    ensure_inside(stack_path, changes)?;
     for (path, change) in changes {
         match &change.content {
             Some(content) => {
@@ -399,6 +436,14 @@ impl<'a> Changes<'a> {
             old.insert("include".into(), before.clone());
             new.insert("include".into(), after.clone());
         }
+        // Running Docker Compose in the new folder then uses the same project as the parent file.
+        if is_new
+            && !is_root
+            && *self.layout == StackLayout::Modular
+            && let Some(name) = read(&self.root_file)?.1.extras.get("name")
+        {
+            new.insert("name".into(), serde_yaml::to_value(name)?);
+        }
         for (key, before, after) in [
             ("services", old_services, new_services),
             ("networks", old_networks, new_networks),
@@ -489,7 +534,7 @@ fn networks(networks: &IndexMap<String, Network>) -> Result<Mapping> {
 }
 
 /// Whether Docker Compose accepts the name. It is also used for the folder.
-fn is_valid_name(name: &str) -> bool {
+pub fn is_valid_name(name: &str) -> bool {
     !name.starts_with('.')
         && !name.is_empty()
         && name
@@ -631,6 +676,47 @@ volumes:
             .map(|service| service.name)
             .collect();
         assert_eq!(names, ["web", "cache"]);
+    }
+
+    #[test]
+    fn test_new_folder_gets_the_name_of_the_project() {
+        let mut stack = Fixture::new(&[
+            ("compose.yml", "name: own\ninclude: [db/compose.yml]\n"),
+            ("db/compose.yml", DB),
+        ]);
+        stack.plan.apply_edit(ServiceEdit::Add(
+            "web".to_owned(),
+            ComposeService::new("web", "x"),
+        ));
+        stack.write().unwrap();
+        assert_eq!(
+            stack.read("web/compose.yml"),
+            "name: own\nservices:\n  web:\n    image: x\n    restart: unless-stopped\n"
+        );
+    }
+
+    #[test]
+    fn test_preview() {
+        let mut stack = Fixture::new(&[("web/compose.yml", WEB), ("db/compose.yaml", DB)]);
+        let preview = |stack: &Fixture| preview(&stack.path, &stack.layout, &stack.plan).unwrap();
+        assert_eq!(preview(&stack), "");
+
+        stack.modify("web", |web| web.image = Some("nginx:2".to_owned()));
+        stack.plan.apply_edit(ServiceEdit::Remove("db".to_owned()));
+        stack.add("cache");
+
+        let diff = preview(&stack);
+        for part in [
+            "--- a/web/compose.yml\n+++ b/web/compose.yml\n",
+            "-    image: nginx:1 # pinned\n+    image: nginx:2 # pinned\n",
+            "--- a/db/compose.yaml\n+++ /dev/null\n",
+            "--- /dev/null\n+++ b/cache/compose.yml\n",
+        ] {
+            assert!(diff.contains(part), "{part} is missing in:\n{diff}");
+        }
+        // Nothing was written.
+        assert_eq!(stack.read("web/compose.yml"), WEB);
+        assert!(!stack.path.join("cache").exists());
     }
 
     #[test]
