@@ -102,7 +102,8 @@ impl Stack {
         self.set_error(dto.error.clone());
         self.set_service_count(dto.services.len() as u32);
         self.service_list().update_from_dtos(dto.services.clone());
-        self.network_list().update_from_dtos(dto.networks.clone());
+        self.network_list()
+            .update_from_plan(&PlanState::from_stack(dto));
         self.link_containers(containers);
         // Last, because the views use its notification to update what depends on several properties.
         self.set_layout_type(Some(match dto.layout {

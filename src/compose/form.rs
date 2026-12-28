@@ -7,6 +7,9 @@ use serde_json::Value;
 
 use super::models::ComposeService;
 use super::syntax::Entry;
+use super::traefik;
+use super::traefik::Route;
+use super::traefik::Routing;
 
 /// The fields of a service that can be edited.
 ///
@@ -20,7 +23,11 @@ pub struct ServiceForm {
     pub ports: Vec<String>,
     pub volumes: Vec<String>,
     pub environment: Vec<(String, String)>,
+    /// All labels that aren't part of the route.
     pub labels: Vec<(String, String)>,
+    pub networks: Vec<String>,
+    /// How Traefik reaches the service.
+    pub route: Option<Route>,
 }
 
 impl From<&ComposeService> for ServiceForm {
@@ -36,7 +43,9 @@ impl From<&ComposeService> for ServiceForm {
                 .iter()
                 .map(|(key, value)| (key.clone(), value_text(value)))
                 .collect(),
-            labels: service.labels.clone().into_iter().collect(),
+            labels: traefik::other_labels(&service.labels).into_iter().collect(),
+            networks: service.joined_networks(),
+            route: Routing::parse(&service.labels).route().cloned(),
         }
     }
 }
@@ -76,8 +85,9 @@ impl ServiceForm {
             .into_iter()
             .map(|(key, value)| (key.to_owned(), value.to_owned()))
             .collect();
+        let labels = traefik::apply(self.route.as_ref(), labels, &service.labels, &service.name)?;
 
-        Ok(ComposeService {
+        let mut result = ComposeService {
             image,
             container_name: non_empty(&self.container_name),
             restart: self.restart.clone(),
@@ -86,7 +96,9 @@ impl ServiceForm {
             environment,
             labels,
             ..service.clone()
-        })
+        };
+        result.set_joined_networks(&self.networks);
+        Ok(result)
     }
 }
 
@@ -200,7 +212,10 @@ services:
       - ./data:/data:ro
       - { type: bind, source: ./a, target: /a, read_only: true }
     environment: { NUMBER: 1, FROM_SHELL: , TEXT: a }
-    labels: { a: b }
+    labels:
+      traefik.http.routers.own.rule: Host(`a.b`)
+      a: b
+    networks: { proxy: { aliases: [x] } }
     healthcheck: { test: x }
 "#;
         let mut compose = parse_compose_string(yaml).unwrap();
@@ -228,6 +243,8 @@ services:
         form.environment[2].1 = "b".to_owned();
         form.container_name = " www ".to_owned();
         form.restart = Some("no".to_owned());
+        form.networks.push("other".to_owned());
+        form.route.as_mut().unwrap().host = "c.d".to_owned();
 
         let result = form.apply(&service).unwrap();
         let mut expected = service.clone();
@@ -236,6 +253,11 @@ services:
         expected.add_env("TEXT", "b");
         expected.container_name = Some("www".to_owned());
         expected.restart = Some("no".to_owned());
+        expected.networks = expected
+            .networks
+            .with_names(&["proxy".to_owned(), "other".to_owned()]);
+        expected.add_label("traefik.http.routers.own.rule", "Host(`c.d`)");
+        expected.add_label("traefik.enable", "true");
         assert_eq!(yaml(&result), yaml(&expected));
     }
 

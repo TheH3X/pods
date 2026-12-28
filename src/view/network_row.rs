@@ -78,13 +78,33 @@ mod imp {
               </object>
             </child>
 
-            <!-- Connected services count -->
+            <!-- Connected services -->
             <child>
               <object class="GtkLabel" id="connected_services_label">
                 <property name="halign">end</property>
                 <property name="valign">center</property>
                 <property name="css-classes">dim-label</property>
+                <property name="ellipsize">end</property>
                 <property name="visible">false</property>
+              </object>
+            </child>
+
+            <!-- Only in the editor -->
+            <child>
+              <object class="GtkButton" id="remove_button">
+                <property name="icon-name">user-trash-symbolic</property>
+                <property name="valign">center</property>
+                <property name="tooltip-text">Remove</property>
+                <property name="css-classes">flat&#10;destructive-action</property>
+                <property name="visible">false</property>
+              </object>
+            </child>
+            <child>
+              <object class="GtkImage">
+                <property name="icon-name">go-next-symbolic</property>
+                <property name="valign">center</property>
+                <property name="css-classes">dim-label</property>
+                <property name="visible" bind-source="remove_button" bind-property="visible" bind-flags="sync-create"/>
               </object>
             </child>
           </object>
@@ -103,6 +123,8 @@ mod imp {
         pub(super) external_badge: gtk::TemplateChild<gtk::Label>,
         #[template_child]
         pub(super) connected_services_label: gtk::TemplateChild<gtk::Label>,
+        #[template_child]
+        pub(super) remove_button: gtk::TemplateChild<gtk::Button>,
         #[property(get, set = Self::set_network, nullable)]
         pub(super) network: glib::WeakRef<crate::model::DockerNetwork>,
     }
@@ -173,19 +195,20 @@ mod imp {
                 // Connected services
                 network
                     .bind_property(
-                        "connected-services-display",
+                        "connected-services",
                         &*self.connected_services_label,
                         "label",
                     )
+                    .transform_to(|_, services: Vec<String>| Some(services.join(", ")))
                     .sync_create()
                     .build();
                 network
                     .bind_property(
-                        "connected-services-display",
+                        "connected-services",
                         &*self.connected_services_label,
                         "visible",
                     )
-                    .transform_to(|_, text: String| Some(!text.is_empty()))
+                    .transform_to(|_, services: Vec<String>| Some(!services.is_empty()))
                     .sync_create()
                     .build();
             }
@@ -204,5 +227,17 @@ glib::wrapper! {
 impl NetworkRow {
     pub fn new() -> Self {
         glib::Object::new()
+    }
+
+    /// Show a network that can be edited and removed. The button is hidden otherwise.
+    pub fn editable(network: &crate::model::DockerNetwork) -> Self {
+        let row = Self::new();
+        row.set_network(Some(network));
+        row.imp().remove_button.set_visible(true);
+        row
+    }
+
+    pub fn remove_button(&self) -> gtk::Button {
+        self.imp().remove_button.get()
     }
 }

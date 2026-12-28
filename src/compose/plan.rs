@@ -1,6 +1,7 @@
 use indexmap::IndexMap;
 
 use super::models::ComposeService;
+use super::models::DEFAULT_NETWORK;
 use super::models::Network;
 use super::models::Stack;
 
@@ -102,6 +103,63 @@ impl PlanState {
     /// Remove a network from the working copy.
     pub fn remove_network(&mut self, name: &str) {
         self.working.networks.shift_remove(name);
+    }
+
+    /// The networks that services can join, starting with the default one.
+    pub fn network_names(&self) -> Vec<String> {
+        let others = self
+            .working
+            .networks
+            .keys()
+            .filter(|name| *name != DEFAULT_NETWORK)
+            .cloned();
+        std::iter::once(DEFAULT_NETWORK.to_owned())
+            .chain(others)
+            .collect()
+    }
+
+    /// The name that a network has in Docker, for use in a compose file.
+    pub fn docker_network_name(&self, name: &str) -> String {
+        self.working
+            .networks
+            .get(name)
+            .and_then(Network::fixed_name)
+            .map(str::to_owned)
+            // Docker Compose replaces the variable, so this doesn't depend on the folder's name.
+            .unwrap_or_else(|| format!("${{COMPOSE_PROJECT_NAME}}_{name}"))
+    }
+
+    /// The services that are in a network.
+    pub fn members(&self, network: &str) -> Vec<&str> {
+        self.working
+            .services
+            .iter()
+            .filter(|(_, service)| service.joined_networks().iter().any(|n| n == network))
+            .map(|(name, _)| name.as_str())
+            .collect()
+    }
+
+    /// Add a service to a network. It stays in the others.
+    pub fn connect(&mut self, service: &str, network: &str) {
+        if let Some(service) = self.get_service_mut(service) {
+            let mut networks = service.joined_networks();
+            if !networks.iter().any(|name| name == network) {
+                networks.push(network.to_owned());
+            }
+            service.set_joined_networks(&networks);
+        }
+    }
+
+    /// Remove a service from a network. If it was the only one, it falls back to the default one.
+    pub fn disconnect(&mut self, service: &str, network: &str) {
+        if let Some(service) = self.get_service_mut(service) {
+            let mut networks = service.joined_networks();
+            networks.retain(|name| name != network);
+            if networks.is_empty() {
+                networks.push(DEFAULT_NETWORK.to_owned());
+            }
+            service.set_joined_networks(&networks);
+        }
     }
 
     /// Check if there are any unsaved changes.
@@ -356,6 +414,78 @@ mod tests {
         assert_eq!(plan.dependents("db"), ["web"]);
         assert_eq!(plan.dependents("vpn"), ["web"]);
         assert!(plan.dependents("web").is_empty());
+    }
+
+    #[test]
+    fn test_connect_and_disconnect() {
+        use crate::compose::syntax::Names;
+
+        let mut plan = PlanState::from_stack(&make_stack_with_services(&["web", "db", "vpn"]));
+        let vpn = plan.get_service_mut("vpn").unwrap();
+        vpn.extras.insert("network_mode".to_owned(), "host".into());
+        let networks =
+            |plan: &PlanState, name: &str| plan.get_service(name).unwrap().networks.clone();
+        let list = |names: &[&str]| Names::List(names.iter().map(|n| (*n).to_owned()).collect());
+
+        // The service still reaches those in the default network.
+        plan.connect("web", "proxy");
+        assert_eq!(networks(&plan, "web"), list(&["default", "proxy"]));
+        plan.connect("web", "proxy");
+        assert_eq!(networks(&plan, "web"), list(&["default", "proxy"]));
+        plan.connect("vpn", "proxy");
+        assert_eq!(networks(&plan, "vpn"), list(&[]));
+        assert_eq!(plan.members("proxy"), ["web"]);
+        assert_eq!(plan.members("default"), ["web", "db"]);
+
+        plan.disconnect("web", "default");
+        assert_eq!(networks(&plan, "web"), list(&["proxy"]));
+        plan.disconnect("web", "proxy");
+        assert_eq!(networks(&plan, "web"), list(&[]));
+
+        // Options are kept.
+        let options = serde_json::json!({ "ipv4_address": "10.0.0.2" });
+        plan.get_service_mut("db").unwrap().networks =
+            Names::Map([("a".to_owned(), options.clone())].into());
+        plan.connect("db", "b");
+        assert_eq!(
+            networks(&plan, "db"),
+            Names::Map(
+                [
+                    ("a".to_owned(), options),
+                    ("b".to_owned(), serde_json::Value::Null)
+                ]
+                .into()
+            )
+        );
+    }
+
+    #[test]
+    fn test_docker_network_name() {
+        let yaml = "
+networks:
+  own: {}
+  named: { name: x }
+  outside: { external: true }
+  legacy: { external: { name: y } }
+";
+        let mut stack = make_stack_with_services(&[]);
+        stack.networks = crate::compose::yaml_io::parse_compose_string(yaml)
+            .unwrap()
+            .networks
+            .into_iter()
+            .map(|(name, network)| Network { name, ..network })
+            .collect();
+        let plan = PlanState::from_stack(&stack);
+        for (name, expected) in [
+            ("default", "${COMPOSE_PROJECT_NAME}_default"),
+            ("own", "${COMPOSE_PROJECT_NAME}_own"),
+            ("named", "x"),
+            ("outside", "outside"),
+            ("legacy", "y"),
+        ] {
+            assert_eq!(plan.docker_network_name(name), expected);
+        }
+        assert_eq!(plan.network_names()[..2], ["default", "own"]);
     }
 
     #[test]

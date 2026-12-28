@@ -14,8 +14,13 @@ use gtk::glib::Properties;
 use crate::compose::deploy;
 use crate::compose::form::ServiceForm;
 use crate::compose::models::ComposeService;
+use crate::compose::models::DEFAULT_NETWORK;
+use crate::compose::models::StackLayout;
+use crate::compose::plan::PlanState;
 use crate::compose::plan::ServiceEdit;
 use crate::compose::syntax::Entry;
+use crate::compose::traefik::Route;
+use crate::compose::traefik::Routing;
 use crate::model;
 use crate::utils;
 use crate::view;
@@ -147,11 +152,66 @@ mod imp {
                           </object>
                         </child>
 
+                        <!-- Networks section -->
+                        <child>
+                          <object class="AdwPreferencesGroup" id="networks_group">
+                            <property name="title">Networks</property>
+                            <property name="description">Services that share a network can reach each other by name</property>
+                          </object>
+                        </child>
+
+                        <!-- Traefik section -->
+                        <child>
+                          <object class="AdwPreferencesGroup">
+                            <property name="title">Traefik</property>
+                            <child>
+                              <object class="AdwExpanderRow" id="route_row">
+                                <property name="title">Publish with Traefik</property>
+                                <property name="subtitle">Adds the labels for a host name</property>
+                                <property name="show-enable-switch">true</property>
+                                <property name="enable-expansion">false</property>
+                                <child>
+                                  <object class="AdwEntryRow" id="route_host_entry">
+                                    <property name="title">Host Name</property>
+                                  </object>
+                                </child>
+                                <child>
+                                  <object class="AdwEntryRow" id="route_port_entry">
+                                    <property name="title">Container Port</property>
+                                  </object>
+                                </child>
+                                <child>
+                                  <object class="AdwComboRow" id="route_network_combo">
+                                    <property name="title">Network</property>
+                                    <property name="subtitle">Traefik must be in it, too</property>
+                                  </object>
+                                </child>
+                                <child>
+                                  <object class="AdwEntryRow" id="route_entry_points_entry">
+                                    <property name="title">Entry Points</property>
+                                  </object>
+                                </child>
+                                <child>
+                                  <object class="AdwSwitchRow" id="route_tls_row">
+                                    <property name="title">HTTPS</property>
+                                  </object>
+                                </child>
+                                <child>
+                                  <object class="AdwEntryRow" id="route_cert_resolver_entry">
+                                    <property name="title">Certificate Resolver</property>
+                                    <property name="visible" bind-source="route_tls_row" bind-property="active" bind-flags="sync-create"/>
+                                  </object>
+                                </child>
+                              </object>
+                            </child>
+                          </object>
+                        </child>
+
                         <!-- Labels section -->
                         <child>
                           <object class="AdwPreferencesGroup">
                             <property name="title">Labels</property>
-                            <property name="description">Container labels (including dashboard &amp;amp; proxy profiles)</property>
+                            <property name="description">Other container labels</property>
                             <child>
                               <object class="GtkListBox" id="labels_list_box">
                                 <property name="selection-mode">none</property>
@@ -222,6 +282,22 @@ mod imp {
         #[template_child]
         pub(super) add_label_button: gtk::TemplateChild<gtk::Button>,
         #[template_child]
+        pub(super) networks_group: gtk::TemplateChild<adw::PreferencesGroup>,
+        #[template_child]
+        pub(super) route_row: gtk::TemplateChild<adw::ExpanderRow>,
+        #[template_child]
+        pub(super) route_host_entry: gtk::TemplateChild<adw::EntryRow>,
+        #[template_child]
+        pub(super) route_port_entry: gtk::TemplateChild<adw::EntryRow>,
+        #[template_child]
+        pub(super) route_network_combo: gtk::TemplateChild<adw::ComboRow>,
+        #[template_child]
+        pub(super) route_entry_points_entry: gtk::TemplateChild<adw::EntryRow>,
+        #[template_child]
+        pub(super) route_tls_row: gtk::TemplateChild<adw::SwitchRow>,
+        #[template_child]
+        pub(super) route_cert_resolver_entry: gtk::TemplateChild<adw::EntryRow>,
+        #[template_child]
         pub(super) extras_group: gtk::TemplateChild<adw::PreferencesGroup>,
         #[template_child]
         pub(super) save_button: gtk::TemplateChild<gtk::Button>,
@@ -232,6 +308,10 @@ mod imp {
         pub(super) service_name: RefCell<Option<String>>,
         pub(super) environment: OnceCell<gio::ListStore>,
         pub(super) labels: OnceCell<gio::ListStore>,
+        /// The switches for the networks, by name.
+        pub(super) network_rows: RefCell<Vec<(String, adw::SwitchRow)>>,
+        /// The choices for the network of Traefik, by their name in Docker.
+        pub(super) route_networks: RefCell<Vec<Option<String>>>,
     }
 
     #[glib::object_subclass]
@@ -384,12 +464,14 @@ mod imp {
                 }
             }
 
+            self.show_networks(&service);
+            self.show_route(&service, form.route.as_ref());
+
             let others = [
                 ("build", service.build.is_some()),
                 ("command", service.command.is_some()),
                 ("entrypoint", service.entrypoint.is_some()),
                 ("depends_on", !service.depends_on.is_empty()),
-                ("networks", !service.networks.is_empty()),
             ];
             others
                 .into_iter()
@@ -402,6 +484,210 @@ mod imp {
                 });
             self.extras_group
                 .set_visible(self.extras_list_box.first_child().is_some());
+        }
+
+        fn show_networks(&self, service: &ComposeService) {
+            if !service.can_join_networks() {
+                self.networks_group.set_description(Some(&gettext(
+                    "The service has a “network_mode”, so it can’t join networks",
+                )));
+                return;
+            }
+            let joined = service.joined_networks();
+            let networks = self
+                .read_plan(|plan| {
+                    let mut networks: Vec<_> = plan
+                        .network_names()
+                        .into_iter()
+                        .map(|name| {
+                            let members = plan.members(&name).join(", ");
+                            (name, members)
+                        })
+                        .collect();
+                    // The definition may be missing.
+                    for name in &joined {
+                        if !networks.iter().any(|(known, _)| known == name) {
+                            networks.push((name.clone(), String::new()));
+                        }
+                    }
+                    networks
+                })
+                .unwrap_or_default();
+
+            for (name, members) in networks {
+                let row = adw::SwitchRow::builder()
+                    .use_markup(false)
+                    .title(&name)
+                    .subtitle(members)
+                    .active(joined.contains(&name))
+                    .build();
+                row.connect_active_notify(glib::clone!(
+                    #[weak(rename_to = page)]
+                    self,
+                    move |_| {
+                        // This is what Docker Compose does with a service that names no network.
+                        if page.networks().is_empty() {
+                            page.join_network(DEFAULT_NETWORK);
+                        }
+                    }
+                ));
+                self.networks_group.add(&row);
+                self.network_rows.borrow_mut().push((name, row));
+            }
+        }
+
+        fn networks(&self) -> Vec<String> {
+            self.network_rows
+                .borrow()
+                .iter()
+                .filter(|(_, row)| row.is_active())
+                .map(|(name, _)| name.clone())
+                .collect()
+        }
+
+        fn join_network(&self, name: &str) {
+            let row = self
+                .network_rows
+                .borrow()
+                .iter()
+                .find(|(network, _)| network == name)
+                .map(|(_, row)| row.clone());
+            if let Some(row) = row {
+                row.set_active(true);
+            }
+        }
+
+        fn show_route(&self, service: &ComposeService, route: Option<&Route>) {
+            if Routing::parse(&service.labels) == Routing::Custom {
+                self.route_row.set_sensitive(false);
+                self.route_row.set_subtitle(&gettext(
+                    "The service has its own Traefik labels, which can be changed below",
+                ));
+                return;
+            }
+
+            let is_project = self.is_project();
+            let mut choices = vec![(gettext("Chosen by Traefik"), None)];
+            if service.can_join_networks() {
+                choices.extend(
+                    self.read_plan(|plan| {
+                        plan.network_names()
+                            .into_iter()
+                            // The folders of a nested stack have a default network each.
+                            .filter(|name| is_project || name != DEFAULT_NETWORK)
+                            .map(|name| {
+                                let docker_name = plan.docker_network_name(&name);
+                                (name, Some(docker_name))
+                            })
+                            .collect::<Vec<_>>()
+                    })
+                    .unwrap_or_default(),
+                );
+            }
+            if let Some(network) = route.and_then(|route| route.network.as_ref())
+                && !choices
+                    .iter()
+                    .any(|(_, name)| name.as_ref() == Some(network))
+            {
+                choices.push((network.clone(), Some(network.clone())));
+            }
+            let names: Vec<_> = choices.iter().map(|(name, _)| name.as_str()).collect();
+            self.route_network_combo
+                .set_model(Some(&gtk::StringList::new(&names)));
+            self.route_networks
+                .replace(choices.into_iter().map(|(_, name)| name).collect());
+
+            if let Some(route) = route {
+                self.fill_route(route);
+                self.route_row.set_enable_expansion(true);
+            }
+            self.route_row.connect_enable_expansion_notify(glib::clone!(
+                #[weak(rename_to = page)]
+                self,
+                move |row| {
+                    if row.enables_expansion() && page.route_host_entry.text().is_empty() {
+                        page.suggest_route();
+                    }
+                }
+            ));
+            self.route_network_combo
+                .connect_selected_notify(glib::clone!(
+                    #[weak(rename_to = page)]
+                    self,
+                    move |_| {
+                        if let Some(network) = page.route_network() {
+                            page.join_network(&network);
+                        }
+                    }
+                ));
+        }
+
+        fn fill_route(&self, route: &Route) {
+            self.route_host_entry.set_text(&route.host);
+            self.route_port_entry.set_text(&route.port);
+            self.route_entry_points_entry.set_text(&route.entry_points);
+            self.route_tls_row.set_active(route.tls);
+            self.route_cert_resolver_entry
+                .set_text(&route.cert_resolver);
+            let selected = self
+                .route_networks
+                .borrow()
+                .iter()
+                .position(|network| *network == route.network)
+                .unwrap_or_default();
+            self.route_network_combo.set_selected(selected as u32);
+        }
+
+        fn suggest_route(&self) {
+            let name = self
+                .obj()
+                .service_name()
+                .unwrap_or_else(|| self.name_entry.text().trim().to_owned());
+            let ports = specs(&self.ports_list_box, view::ComposePortRow::to_spec);
+            let is_project = self.is_project();
+            if let Some(route) =
+                self.read_plan(|plan| Route::suggest(plan, &name, &ports, is_project))
+            {
+                self.fill_route(&route);
+            }
+        }
+
+        fn route(&self) -> Option<Route> {
+            let text = |entry: &adw::EntryRow| entry.text().trim().to_owned();
+            self.route_row.enables_expansion().then(|| Route {
+                host: text(&self.route_host_entry),
+                port: text(&self.route_port_entry),
+                entry_points: text(&self.route_entry_points_entry),
+                tls: self.route_tls_row.is_active(),
+                cert_resolver: text(&self.route_cert_resolver_entry),
+                network: self
+                    .route_networks
+                    .borrow()
+                    .get(self.route_network_combo.selected() as usize)
+                    .cloned()
+                    .flatten(),
+            })
+        }
+
+        /// The network of the stack over which Traefik reaches the service, if it was chosen.
+        fn route_network(&self) -> Option<String> {
+            let docker_name = self.route()?.network?;
+            self.read_plan(|plan| {
+                plan.network_names()
+                    .into_iter()
+                    .find(|name| plan.docker_network_name(name) == docker_name)
+            })?
+        }
+
+        /// Whether all services of the stack belong to the same project.
+        fn is_project(&self) -> bool {
+            self.obj()
+                .stack()
+                .is_some_and(|stack| stack.layout() != StackLayout::Nested)
+        }
+
+        fn read_plan<R>(&self, f: impl FnOnce(&PlanState) -> R) -> Option<R> {
+            self.obj().stack()?.read_plan_state(f)
         }
 
         fn add_port(&self, row: &view::ComposePortRow) {
@@ -446,20 +732,35 @@ mod imp {
                 volumes: specs(&self.volumes_list_box, view::ComposeVolumeRow::to_spec),
                 environment: pairs(&self.environment),
                 labels: pairs(&self.labels),
+                networks: self.networks(),
+                route: self.route(),
             }
         }
 
         fn on_save(&self) {
             match self.apply() {
-                Ok(()) => {
-                    utils::navigation_view(&*self.obj()).pop();
+                Ok(connected) => {
+                    let navigation_view = utils::navigation_view(&*self.obj());
+                    navigation_view.pop();
+                    if let Some((traefik, network)) = connected {
+                        utils::show_toast(
+                            &navigation_view,
+                            utils::escape(&gettext!(
+                                "“{}” was added to the network “{}”, too",
+                                traefik,
+                                network
+                            )),
+                        );
+                    }
                 }
                 Err(e) => utils::show_toast(&*self.obj(), utils::escape(&format!("{e:#}"))),
             }
         }
 
         /// Take over what was entered into the plan of the stack.
-        fn apply(&self) -> Result<()> {
+        ///
+        /// Returns the service of Traefik and the network if it had to be connected to it.
+        fn apply(&self) -> Result<Option<(String, String)>> {
             let stack = self.obj().stack().context("The stack is gone")?;
             let mut service = self.service().context("The service is gone")?;
 
@@ -482,13 +783,25 @@ mod imp {
                 }
             };
 
-            let service = self.form().apply(&service)?;
+            let form = self.form();
+            let network = self.route_network();
+            if let Some(network) = &network {
+                ensure!(
+                    form.networks.contains(network),
+                    "Traefik can only reach the service if it is in the network “{network}”"
+                );
+            }
+            let service = form.apply(&service)?;
             let edit = match self.obj().service_name() {
                 Some(_) => ServiceEdit::Modify(name, service),
                 None => ServiceEdit::Add(name, service),
             };
-            stack.with_plan_state(|plan| plan.apply_edit(edit));
-            Ok(())
+            let connected = stack.with_plan_state(|plan| {
+                plan.apply_edit(edit);
+                let network = network?;
+                Some((plan.connect_traefik(&network)?, network))
+            });
+            Ok(connected.flatten())
         }
     }
 

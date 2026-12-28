@@ -75,13 +75,13 @@ impl DockerNetworkList {
         glib::Object::builder().property("stack", stack).build()
     }
 
-    pub fn update_from_dtos(&self, dtos: Vec<crate::compose::models::Network>) {
+    pub fn update_from_plan(&self, plan: &crate::compose::plan::PlanState) {
         let store = &self.imp().store;
         let old_len = store.n_items();
         store.remove_all();
 
-        for dto in &dtos {
-            let net = crate::model::DockerNetwork::from_dto(dto);
+        for (name, dto) in &plan.working.networks {
+            let net = crate::model::DockerNetwork::from_dto(dto, &plan.members(name));
             store.append(&net);
         }
 

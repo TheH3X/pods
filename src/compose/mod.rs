@@ -12,5 +12,6 @@ pub mod plan;
 pub mod profiles;
 pub mod registry;
 pub mod syntax;
+pub mod traefik;
 pub mod yaml_edit;
 pub mod yaml_io;

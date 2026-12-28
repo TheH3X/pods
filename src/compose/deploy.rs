@@ -755,6 +755,63 @@ volumes:
     }
 
     #[test]
+    fn test_connect_folders_with_traefik() {
+        use crate::compose::form::ServiceForm;
+        use crate::compose::traefik::Route;
+
+        let web = "services:\n  web: # w\n    image: x\n    ports: [80]\n";
+        let mut stack = Fixture::new(&[
+            (
+                "compose.yml",
+                "include: [traefik/compose.yml, web/compose.yml]\n",
+            ),
+            (
+                "traefik/compose.yml",
+                "services:\n  traefik:\n    image: traefik:v3 # t\n",
+            ),
+            ("web/compose.yml", web),
+        ]);
+        stack
+            .plan
+            .add_network("proxy".to_owned(), Network::new("proxy"));
+        let service = stack.plan.get_service("web").unwrap().clone();
+        let mut form = ServiceForm::from(&service);
+        form.networks.push("proxy".to_owned());
+        form.route = Some(Route {
+            host: "web.localhost".to_owned(),
+            network: Some(stack.plan.docker_network_name("proxy")),
+            ..Route::suggest(&stack.plan, "web", &form.ports, true)
+        });
+        let service = form.apply(&service).unwrap();
+        stack
+            .plan
+            .apply_edit(ServiceEdit::Modify("web".to_owned(), service));
+        stack.plan.connect_traefik("proxy");
+        stack.write().unwrap();
+
+        assert_eq!(
+            stack.read("compose.yml"),
+            "include: [traefik/compose.yml, web/compose.yml]\n\
+             networks:\n  proxy:\n    driver: bridge\n"
+        );
+        let networks = "    networks:\n      - default\n      - proxy\n";
+        assert_eq!(
+            stack.read("traefik/compose.yml"),
+            format!("services:\n  traefik:\n    image: traefik:v3 # t\n{networks}")
+        );
+        let labels = "    labels:
+      traefik.enable: \"true\"
+      traefik.docker.network: ${COMPOSE_PROJECT_NAME}_proxy
+      traefik.http.routers.web.rule: Host(`web.localhost`)
+      traefik.http.services.web.loadbalancer.server.port: \"80\"
+";
+        assert_eq!(
+            stack.read("web/compose.yml"),
+            format!("{web}{labels}{networks}")
+        );
+    }
+
+    #[test]
     fn test_rename_keeps_comments() {
         let mut stack = Fixture::new(&[("compose.yml", WEB)]);
         stack

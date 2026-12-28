@@ -93,6 +93,27 @@ impl Names {
             Self::Map(names) => Box::new(names.keys()),
         }
     }
+
+    /// The same notation with other names. Those that stay keep their place and options.
+    pub fn with_names(&self, names: &[String]) -> Self {
+        let mut all: Vec<_> = self.iter().filter(|n| names.contains(n)).cloned().collect();
+        for name in names {
+            if !all.contains(name) {
+                all.push(name.clone());
+            }
+        }
+        match self {
+            Self::List(_) => Self::List(all),
+            Self::Map(options) => Self::Map(
+                all.into_iter()
+                    .map(|name| {
+                        let options = options.get(&name).cloned().unwrap_or_default();
+                        (name, options)
+                    })
+                    .collect(),
+            ),
+        }
+    }
 }
 
 /// Reads `environment` as a map, or as a list of `KEY=value` or `KEY`.

@@ -7,6 +7,7 @@ use gtk::gio;
 use gtk::glib;
 use gtk::glib::Properties;
 
+use crate::compose::models::DEFAULT_NETWORK;
 use crate::compose::plan::ServiceEdit;
 use crate::model;
 use crate::utils;
@@ -72,6 +73,25 @@ mod imp {
                     </child>
                   </object>
                 </child>
+                <child>
+                  <object class="AdwPreferencesGroup">
+                    <property name="title">Networks</property>
+                    <property name="description">Services that share a network can reach each other by name</property>
+                    <child>
+                      <object class="GtkListBox" id="networks_list_box">
+                        <property name="selection-mode">none</property>
+                        <property name="css-classes">boxed-list</property>
+                      </object>
+                    </child>
+                    <child>
+                      <object class="GtkButton" id="add_network_button">
+                        <property name="label">Add Network</property>
+                        <property name="margin-top">12</property>
+                        <property name="sensitive">false</property>
+                      </object>
+                    </child>
+                  </object>
+                </child>
               </object>
             </child>
           </object>
@@ -85,6 +105,10 @@ mod imp {
         #[template_child]
         pub(super) add_service_button: gtk::TemplateChild<gtk::Button>,
         #[template_child]
+        pub(super) networks_list_box: gtk::TemplateChild<gtk::ListBox>,
+        #[template_child]
+        pub(super) add_network_button: gtk::TemplateChild<gtk::Button>,
+        #[template_child]
         pub(super) review_plan_button: gtk::TemplateChild<gtk::Button>,
         #[template_child]
         pub(super) save_button: gtk::TemplateChild<gtk::Button>,
@@ -94,6 +118,7 @@ mod imp {
         pub(super) error_banner: gtk::TemplateChild<adw::Banner>,
         /// The services of the plan, which may differ from those on disk.
         pub(super) services: OnceCell<gio::ListStore>,
+        pub(super) networks: OnceCell<gio::ListStore>,
         #[property(get, set = Self::set_stack, nullable)]
         pub(super) stack: glib::WeakRef<crate::model::Stack>,
     }
@@ -176,6 +201,53 @@ mod imp {
                 self,
                 move |_| page.edit_service(None)
             ));
+
+            let networks = self
+                .networks
+                .get_or_init(gio::ListStore::new::<model::DockerNetwork>);
+            self.networks_list_box.bind_model(
+                Some(networks),
+                glib::clone!(
+                    #[weak(rename_to = page)]
+                    self,
+                    #[upgrade_or_panic]
+                    move |item| {
+                        let network = item.downcast_ref::<model::DockerNetwork>().unwrap();
+                        let row = view::NetworkRow::editable(network);
+
+                        let name = network.name();
+                        row.remove_button().connect_clicked(glib::clone!(
+                            #[weak]
+                            page,
+                            move |_| page.remove_network(&name)
+                        ));
+                        row.upcast()
+                    }
+                ),
+            );
+            networks
+                .bind_property("n-items", &*self.networks_list_box, "visible")
+                .transform_to(|_, len: u32| Some(len > 0))
+                .sync_create()
+                .build();
+            self.networks_list_box.connect_row_activated(glib::clone!(
+                #[weak(rename_to = page)]
+                self,
+                move |_, row| {
+                    if let Some(network) = row
+                        .downcast_ref::<view::NetworkRow>()
+                        .and_then(view::NetworkRow::network)
+                    {
+                        page.edit_network(Some(&network.name()));
+                    }
+                }
+            ));
+            self.add_network_button.connect_clicked(glib::clone!(
+                #[weak(rename_to = page)]
+                self,
+                move |_| page.edit_network(None)
+            ));
+
             self.discard_button.connect_clicked(glib::clone!(
                 #[weak(rename_to = page)]
                 self,
@@ -229,6 +301,13 @@ mod imp {
         }
 
         fn update(&self, stack: &model::Stack) {
+            let networks = stack.read_plan_state(|plan| {
+                plan.working
+                    .networks
+                    .iter()
+                    .map(|(name, dto)| model::DockerNetwork::from_dto(dto, &plan.members(name)))
+                    .collect::<Vec<_>>()
+            });
             let services = stack.read_plan_state(|plan| {
                 plan.working
                     .services
@@ -243,6 +322,7 @@ mod imp {
 
             self.error_banner.set_revealed(services.is_none());
             self.add_service_button.set_sensitive(services.is_some());
+            self.add_network_button.set_sensitive(networks.is_some());
             for button in [
                 &self.save_button,
                 &self.review_plan_button,
@@ -253,6 +333,8 @@ mod imp {
 
             let store = self.services.get().unwrap();
             store.splice(0, store.n_items(), &services.unwrap_or_default());
+            let store = self.networks.get().unwrap();
+            store.splice(0, store.n_items(), &networks.unwrap_or_default());
         }
 
         fn edit_service(&self, name: Option<&str>) {
@@ -260,6 +342,40 @@ mod imp {
                 utils::navigation_view(&*self.obj())
                     .push(&view::ComposeServiceEditorPage::new(&stack, name));
             }
+        }
+
+        fn edit_network(&self, name: Option<&str>) {
+            if let Some(stack) = self.obj().stack() {
+                utils::navigation_view(&*self.obj())
+                    .push(&view::StackNetworkPage::new(&stack, name));
+            }
+        }
+
+        fn remove_network(&self, name: &str) {
+            let Some(stack) = self.obj().stack() else {
+                return;
+            };
+            let members = stack
+                .read_plan_state(|plan| {
+                    // Services are in the default network whether it is configured or not.
+                    match name {
+                        DEFAULT_NETWORK => String::new(),
+                        name => plan.members(name).join(", "),
+                    }
+                })
+                .unwrap_or_default();
+            if !members.is_empty() {
+                utils::show_toast(
+                    &*self.obj(),
+                    utils::escape(&gettext!(
+                        "“{}” can’t be removed, because it is used by: {}",
+                        name,
+                        members
+                    )),
+                );
+                return;
+            }
+            stack.with_plan_state(|plan| plan.remove_network(name));
         }
 
         fn remove_service(&self, name: &str) {
