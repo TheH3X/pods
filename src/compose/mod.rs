@@ -2,6 +2,7 @@ pub mod backup;
 pub mod cli;
 pub mod deploy;
 pub mod discovery;
+pub mod form;
 pub mod image_meta;
 pub mod include;
 pub mod models;

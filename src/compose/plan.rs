@@ -5,7 +5,7 @@ use super::models::Network;
 use super::models::Stack;
 
 /// Represents an in-memory editing session for a stack.
-/// Tracks changes against the on-disk state and produces diffs.
+/// Tracks changes against the on-disk state.
 #[derive(Debug, Clone)]
 pub struct PlanState {
     /// The original stack state (loaded from disk)
@@ -170,93 +170,30 @@ impl PlanState {
             added,
             removed,
             modified,
-            renamed: Vec::new(), // Renames are tracked as remove+add in the diff
+            renamed: Vec::new(), // Renames are tracked as remove+add
             networks_changed,
         }
     }
 
-    /// Generate a unified diff string comparing original vs working state.
-    pub fn generate_diff(&self) -> String {
-        let mut diff = String::new();
-        let summary = self.change_summary();
-
-        // Header
-        diff.push_str(&format!(
-            "# Plan Summary: {} added, {} removed, {} modified\n\n",
-            summary.added.len(),
-            summary.removed.len(),
-            summary.modified.len()
-        ));
-
-        // Per-service diffs
-        for name in &summary.added {
-            if let Some(svc) = self.working.services.get(name) {
-                let yaml = serde_yaml::to_string(svc).unwrap_or_default();
-                diff.push_str(&format!("--- /dev/null\n+++ services/{name}\n"));
-                for line in yaml.lines() {
-                    diff.push_str(&format!("+{line}\n"));
-                }
-                diff.push('\n');
-            }
-        }
-
-        for name in &summary.removed {
-            if let Some(svc) = self.original.services.get(name) {
-                let yaml = serde_yaml::to_string(svc).unwrap_or_default();
-                diff.push_str(&format!("--- services/{name}\n+++ /dev/null\n"));
-                for line in yaml.lines() {
-                    diff.push_str(&format!("-{line}\n"));
-                }
-                diff.push('\n');
-            }
-        }
-
-        for name in &summary.modified {
-            if let (Some(orig), Some(work)) = (
-                self.original.services.get(name),
-                self.working.services.get(name),
-            ) {
-                let orig_yaml = serde_yaml::to_string(orig).unwrap_or_default();
-                let work_yaml = serde_yaml::to_string(work).unwrap_or_default();
-                diff.push_str(&format!(
-                    "--- services/{name} (original)\n+++ services/{name} (modified)\n"
-                ));
-                // Simple line-by-line diff
-                let orig_lines: Vec<&str> = orig_yaml.lines().collect();
-                let work_lines: Vec<&str> = work_yaml.lines().collect();
-                for line in &orig_lines {
-                    if !work_lines.contains(line) {
-                        diff.push_str(&format!("-{line}\n"));
-                    }
-                }
-                for line in &work_lines {
-                    if !orig_lines.contains(line) {
-                        diff.push_str(&format!("+{line}\n"));
-                    }
-                }
-                // Unchanged lines
-                for line in &work_lines {
-                    if orig_lines.contains(line) {
-                        diff.push_str(&format!(" {line}\n"));
-                    }
-                }
-                diff.push('\n');
-            }
-        }
-
-        if summary.networks_changed {
-            let orig_nets = serde_yaml::to_string(&self.original.networks).unwrap_or_default();
-            let work_nets = serde_yaml::to_string(&self.working.networks).unwrap_or_default();
-            diff.push_str("--- networks (original)\n+++ networks (modified)\n");
-            for line in orig_nets.lines() {
-                diff.push_str(&format!("-{line}\n"));
-            }
-            for line in work_nets.lines() {
-                diff.push_str(&format!("+{line}\n"));
-            }
-        }
-
-        diff
+    /// The services that can't run without the given one.
+    pub fn dependents(&self, name: &str) -> Vec<&str> {
+        let network_mode = format!("service:{name}");
+        self.working
+            .services
+            .iter()
+            .filter(|(other, service)| {
+                *other != name
+                    && (service
+                        .depends_on
+                        .iter()
+                        .any(|dependency| dependency == name)
+                        || service
+                            .extras
+                            .get("network_mode")
+                            .is_some_and(|mode| *mode == network_mode.as_str()))
+            })
+            .map(|(other, _)| other.as_str())
+            .collect()
     }
 
     /// Reset working copy to original state (discard all edits).
@@ -409,16 +346,16 @@ mod tests {
     }
 
     #[test]
-    fn test_generate_diff_includes_added_service() {
-        let stack = make_stack_with_services(&["web"]);
-        let mut plan = PlanState::from_stack(&stack);
-        plan.apply_edit(ServiceEdit::Add(
-            "cache".to_string(),
-            ComposeService::new("cache", "redis:7"),
-        ));
-        let diff = plan.generate_diff();
-        assert!(diff.contains("+++ services/cache"));
-        assert!(diff.contains("1 added"));
+    fn test_dependents() {
+        let mut plan = PlanState::from_stack(&make_stack_with_services(&["web", "vpn", "db"]));
+        let web = plan.get_service_mut("web").unwrap();
+        web.depends_on = crate::compose::syntax::Names::List(vec!["db".to_owned()]);
+        web.extras
+            .insert("network_mode".to_owned(), "service:vpn".into());
+
+        assert_eq!(plan.dependents("db"), ["web"]);
+        assert_eq!(plan.dependents("vpn"), ["web"]);
+        assert!(plan.dependents("web").is_empty());
     }
 
     #[test]

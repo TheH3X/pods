@@ -64,4 +64,10 @@ impl ComposeExtraFieldRow {
     pub fn new() -> Self {
         glib::Object::new()
     }
+
+    pub fn with_field(name: &str) -> Self {
+        let row = Self::new();
+        row.imp().field_label.set_label(name);
+        row
+    }
 }

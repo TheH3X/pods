@@ -3,12 +3,17 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::path::PathBuf;
 
+use anyhow::Context;
+use anyhow::Result;
 use gtk::gio::prelude::*;
 use gtk::glib;
 use gtk::glib::Properties;
 use gtk::glib::subclass::prelude::*;
 
+use crate::compose::deploy;
+use crate::compose::deploy::DeployOptions;
 use crate::compose::models::StackLayout;
+use crate::compose::plan::PlanState;
 use crate::model;
 
 mod imp {
@@ -40,7 +45,7 @@ mod imp {
         pub(super) error_count: std::cell::Cell<u32>,
         #[property(get, set)]
         pub(super) is_dirty: std::cell::Cell<bool>,
-        pub(super) plan_state: std::cell::RefCell<Option<crate::compose::plan::PlanState>>,
+        pub(super) plan_state: std::cell::RefCell<Option<PlanState>>,
     }
 
     #[glib::object_subclass]
@@ -108,8 +113,8 @@ impl Stack {
     }
 
     /// Read the compose files again.
-    pub fn reload(&self) {
-        let Some(path) = self.root_path() else { return };
+    pub fn reload(&self) -> Option<crate::compose::models::Stack> {
+        let path = self.root_path()?;
         match crate::compose::discovery::scan_stack(Path::new(&path)) {
             Ok(dto) => {
                 let containers: Vec<_> = self
@@ -118,8 +123,12 @@ impl Stack {
                     .filter_map(|service| service.unwrap().live_container())
                     .collect();
                 self.update_from_dto(&dto, &containers);
+                Some(dto)
             }
-            Err(e) => log::error!("Failed to scan stack {path}: {e}"),
+            Err(e) => {
+                log::error!("Failed to scan stack {path}: {e}");
+                None
+            }
         }
     }
 
@@ -141,44 +150,61 @@ impl Stack {
         }
     }
 
-    /// Initialize the PlanState for this stack from disk.
+    /// Read the compose files again and start editing from there. Unsaved edits are lost.
+    ///
+    /// Files that failed to parse are missing from the scan, so there is no plan then.
     pub fn init_plan_state(&self) {
-        if let Some(path_str) = self.root_path() {
-            let path = std::path::PathBuf::from(path_str);
-            // Files that failed to parse are missing from the scan, so don't allow editing then.
-            if let Some(dto) = crate::compose::discovery::scan_stack(&path)
-                .ok()
-                .filter(|dto| dto.error.is_none())
-            {
-                let plan = crate::compose::plan::PlanState::from_stack(&dto);
-                *self.imp().plan_state.borrow_mut() = Some(plan);
-                self.set_is_dirty(false);
-            } else {
-                log::error!("Failed to scan stack for PlanState initialization");
-            }
-        }
+        let plan = self
+            .reload()
+            .filter(|dto| dto.error.is_none())
+            .map(|dto| PlanState::from_stack(&dto));
+        self.imp().plan_state.replace(plan);
+        self.set_is_dirty(false);
     }
 
     /// Execute a closure with mutable access to the PlanState.
     /// Triggers is_dirty update.
     pub fn with_plan_state<F, R>(&self, f: F) -> Option<R>
     where
-        F: FnOnce(&mut crate::compose::plan::PlanState) -> R,
+        F: FnOnce(&mut PlanState) -> R,
     {
-        let mut borrow = self.imp().plan_state.borrow_mut();
-        if let Some(plan) = borrow.as_mut() {
-            let res = f(plan);
-            self.set_is_dirty(plan.is_dirty());
-            Some(res)
-        } else {
-            None
-        }
+        // The plan must not be borrowed anymore when `is-dirty` is notified.
+        let (result, is_dirty) = {
+            let mut plan = self.imp().plan_state.borrow_mut();
+            let plan = plan.as_mut()?;
+            (f(plan), plan.is_dirty())
+        };
+        self.set_is_dirty(is_dirty);
+        Some(result)
+    }
+
+    /// The changes that `save` would make to the compose files, as a unified diff.
+    pub fn preview(&self) -> Result<String> {
+        self.with_files(deploy::preview)
+    }
+
+    /// Write the edits to the compose files.
+    pub fn save(&self) -> Result<()> {
+        self.with_files(|path, layout, plan| {
+            deploy::write_to_disk(path, layout, plan, &DeployOptions::default())
+        })?;
+        self.init_plan_state();
+        Ok(())
+    }
+
+    fn with_files<R>(
+        &self,
+        f: impl FnOnce(&Path, &StackLayout, &PlanState) -> Result<R>,
+    ) -> Result<R> {
+        let path = self.root_path().context("The stack has no folder")?;
+        self.read_plan_state(|plan| f(Path::new(&path), &self.layout(), plan))
+            .context("The stack can't be edited")?
     }
 
     /// Execute a closure with read-only access to the PlanState.
     pub fn read_plan_state<F, R>(&self, f: F) -> Option<R>
     where
-        F: FnOnce(&crate::compose::plan::PlanState) -> R,
+        F: FnOnce(&PlanState) -> R,
     {
         self.imp().plan_state.borrow().as_ref().map(f)
     }

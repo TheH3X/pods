@@ -78,15 +78,29 @@ impl StackList {
         glib::Object::builder().property("client", client).build()
     }
 
-    /// Replace all stacks from a scan result.
+    /// Replace all stacks from a scan result. Those with unsaved edits are kept.
     pub fn update_from_scan(&self, stacks: Vec<crate::compose::models::Stack>) {
         let store = &self.imp().store;
         let old_len = store.n_items();
+        let edited: Vec<_> = store
+            .iter::<crate::model::Stack>()
+            .map(Result::unwrap)
+            .filter(|stack| stack.is_dirty())
+            .collect();
         store.remove_all();
 
         for dto in &stacks {
-            let stack_obj = crate::model::Stack::from_dto(dto);
-            store.append(&stack_obj);
+            let path = dto.root_path.to_string_lossy();
+            match edited
+                .iter()
+                .find(|stack| stack.root_path().as_deref() == Some(&*path))
+            {
+                Some(stack) => {
+                    stack.reload();
+                    store.append(stack);
+                }
+                None => store.append(&crate::model::Stack::from_dto(dto)),
+            }
         }
 
         // Notify the ListModel about the change

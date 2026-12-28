@@ -29,6 +29,7 @@ saphyr-parser = "=0.5"
 serde = { version = "=1", features = ["derive"] }
 serde_json = "=1"
 serde_yaml = "=0.9"
+similar = "=2.7"
 simplelog = { version = "=0.12", features = ["paris"] }
 sourceview5 = { version = "=0.11" }
 syslog = "=7"

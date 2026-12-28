@@ -18,8 +18,8 @@ mod imp {
             <child>
               <object class="AdwHeaderBar">
                 <child type="end">
-                  <object class="GtkButton" id="deploy_button">
-                    <property name="label">Deploy Plan</property>
+                  <object class="GtkButton" id="save_button">
+                    <property name="label">Save</property>
                     <property name="css-classes">suggested-action</property>
                   </object>
                 </child>
@@ -46,7 +46,7 @@ mod imp {
         #[template_child]
         pub(super) source_view: gtk::TemplateChild<sourceview5::View>,
         #[template_child]
-        pub(super) deploy_button: gtk::TemplateChild<gtk::Button>,
+        pub(super) save_button: gtk::TemplateChild<gtk::Button>,
         #[property(get, set = Self::set_diff, nullable)]
         pub(super) diff: std::cell::RefCell<Option<String>>,
     }
@@ -113,5 +113,9 @@ glib::wrapper! {
 impl PlanReviewPage {
     pub fn new() -> Self {
         glib::Object::new()
+    }
+
+    pub fn save_button(&self) -> gtk::Button {
+        self.imp().save_button.get()
     }
 }
