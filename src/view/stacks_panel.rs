@@ -1,11 +1,14 @@
+use adw::prelude::*;
 use adw::subclass::prelude::*;
+use gettextrs::gettext;
 use gtk::gio;
 use gtk::glib;
 use gtk::glib::Properties;
-use gtk::glib::prelude::*;
-use gtk::prelude::*;
 
+use crate::model;
 use crate::model::StackList;
+use crate::model::StackManager;
+use crate::utils;
 
 mod imp {
     use super::*;
@@ -72,6 +75,12 @@ mod imp {
                   </object>
                 </child>
                 <child>
+                  <object class="GtkButton" id="change_folder_button">
+                    <property name="icon-name">folder-open-symbolic</property>
+                    <property name="tooltip-text">Open Folder</property>
+                  </object>
+                </child>
+                <child>
                   <object class="GtkButton" id="refresh_button">
                     <property name="icon-name">view-refresh-symbolic</property>
                     <property name="tooltip-text">Refresh</property>
@@ -116,10 +125,13 @@ mod imp {
         /// The same as `new_stack_button`, for when there are stacks already.
         #[template_child]
         pub(super) add_stack_button: gtk::TemplateChild<gtk::Button>,
+        /// The same as `open_folder_button`, for when there are stacks already.
+        #[template_child]
+        pub(super) change_folder_button: gtk::TemplateChild<gtk::Button>,
         #[template_child]
         pub(super) refresh_button: gtk::TemplateChild<gtk::Button>,
         /// Bound from client.stack_manager — used for folder selection & refresh.
-        #[property(get, set, nullable)]
+        #[property(get, set = Self::set_stack_manager, nullable)]
         pub(super) stack_manager: glib::WeakRef<crate::model::StackManager>,
         /// Derived from stack_manager.stack_list — used for list binding.
         #[property(get, set = Self::set_stack_list, nullable)]
@@ -159,39 +171,16 @@ mod imp {
 
             let obj = self.obj().clone();
 
-            // ── Open folder button ──────────────────────────────────────────
-            self.open_folder_button.connect_clicked(glib::clone!(
-                #[weak]
-                obj,
-                move |_| {
-                    let dialog = gtk::FileDialog::builder()
-                        .title("Select docker-stacks root directory")
-                        .modal(true)
-                        .build();
-
-                    dialog.select_folder(
-                        obj.root()
-                            .and_then(|r| r.downcast::<gtk::Window>().ok())
-                            .as_ref(),
-                        gio::Cancellable::NONE,
-                        glib::clone!(
-                            #[weak]
-                            obj,
-                            move |result| {
-                                if let Ok(folder) = result {
-                                    if let Some(path) = folder.path() {
-                                        let path_str = path.to_string_lossy().to_string();
-                                        log::info!("Selected stacks root: {}", path_str);
-                                        if let Some(mgr) = obj.stack_manager() {
-                                            mgr.set_root_and_refresh(&path_str);
-                                        }
-                                    }
-                                }
-                            }
-                        ),
-                    );
-                }
-            ));
+            // ── Open folder buttons ─────────────────────────────────────────
+            for button in [&self.open_folder_button, &self.change_folder_button] {
+                button.connect_clicked(glib::clone!(
+                    #[weak]
+                    obj,
+                    move |_| {
+                        glib::spawn_future_local(async move { obj.imp().open_folder().await });
+                    }
+                ));
+            }
 
             // ── New stack buttons ───────────────────────────────────────────
             for button in [&self.new_stack_button, &self.add_stack_button] {
@@ -239,6 +228,93 @@ mod imp {
     impl BoxImpl for StacksPanel {}
 
     impl StacksPanel {
+        fn set_stack_manager(&self, value: Option<&StackManager>) {
+            if self.stack_manager.upgrade().as_ref() == value {
+                return;
+            }
+
+            self.stack_manager.set(value);
+
+            if let Some(manager) = value {
+                self.update_description(manager);
+                manager.connect_root_path_notify(glib::clone!(
+                    #[weak(rename_to = panel)]
+                    self,
+                    move |manager| panel.update_description(manager)
+                ));
+            }
+        }
+
+        /// Say why there are no stacks.
+        fn update_description(&self, manager: &StackManager) {
+            let description = match (manager.root_path(), StackManager::remembered_root()) {
+                (Some(path), _) => gettext!("There are no stacks in “{}”", path),
+                (None, Some(path)) => {
+                    gettext!("The folder “{}” can’t be found", path.display())
+                }
+                (None, None) => {
+                    gettext("Open a docker-stacks directory or create a stack to get started")
+                }
+            };
+            self.empty_page
+                .set_description(Some(&utils::escape(&description)));
+        }
+
+        async fn open_folder(&self) {
+            let Some(manager) = self.obj().stack_manager() else {
+                return;
+            };
+
+            let dialog = gtk::FileDialog::builder()
+                .title(gettext("Select docker-stacks root directory"))
+                .modal(true)
+                .build();
+            if let Some(path) = manager.root_path() {
+                dialog.set_initial_folder(Some(&gio::File::for_path(path)));
+            }
+            let window = self.obj().root().and_downcast::<gtk::Window>();
+            let Ok(folder) = dialog.select_folder_future(window.as_ref()).await else {
+                return;
+            };
+            let Some(path) = folder
+                .path()
+                .map(|path| path.to_string_lossy().into_owned())
+            else {
+                return;
+            };
+
+            // Only the stacks of the open folder are kept, and their edits with them.
+            let edited: Vec<_> = manager
+                .stack_list()
+                .iter::<model::Stack>()
+                .map(Result::unwrap)
+                .filter(|stack| stack.is_dirty())
+                .map(|stack| stack.name())
+                .collect();
+            if !edited.is_empty() && manager.root_path().as_ref() != Some(&path) {
+                let dialog = adw::AlertDialog::builder()
+                    .heading(gettext("Discard Changes?"))
+                    .body(gettext!(
+                        "These stacks have changes that aren’t saved: {}",
+                        edited.join(", ")
+                    ))
+                    .build();
+                dialog.add_responses(&[
+                    ("cancel", &gettext("_Cancel")),
+                    ("discard", &gettext("_Discard")),
+                ]);
+                dialog.set_default_response(Some("cancel"));
+                dialog.set_response_appearance("discard", adw::ResponseAppearance::Destructive);
+
+                if "discard" != dialog.choose_future(Some(&*self.obj())).await {
+                    return;
+                }
+            }
+
+            log::info!("Selected stacks root: {path}");
+            manager.set_root_and_refresh(&path);
+        }
+
         fn set_stack_list(&self, value: Option<&StackList>) {
             if self.stack_list.upgrade().as_ref() == value {
                 return;

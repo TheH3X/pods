@@ -7,12 +7,16 @@ use gtk::glib;
 use gtk::glib::Properties;
 use gtk::glib::prelude::*;
 use gtk::glib::subclass::prelude::*;
+use gtk::prelude::*;
 use gtk::subclass::prelude::*;
 use std::cell::OnceCell;
 
 use crate::compose::parent;
 use crate::model;
 use crate::model::StackList;
+use crate::utils;
+
+const SETTINGS_KEY: &str = "stacks-folder";
 
 mod imp {
     use super::*;
@@ -57,17 +61,23 @@ impl StackManager {
             .property("stack-list", stack_list)
             .build();
 
-        // Try loading from default path
-        let default_path = Self::default_root();
-        if default_path.exists() {
-            obj.set_root_path(Some(default_path.to_string_lossy().to_string()));
+        // Other stacks shouldn't show up in place of those in a folder that is missing.
+        let path = Self::remembered_root().unwrap_or_else(Self::default_root);
+        if path.is_dir() {
+            obj.set_root_path(Some(path.to_string_lossy().to_string()));
             obj.refresh();
         }
 
         obj
     }
 
-    /// The directory that is opened at the start if it exists.
+    /// The directory that the user opened the last time.
+    pub fn remembered_root() -> Option<PathBuf> {
+        let path = utils::PodsSettings::default().string(SETTINGS_KEY);
+        (!path.is_empty()).then(|| PathBuf::from(path))
+    }
+
+    /// The directory that is opened at the start if there is no remembered one.
     pub fn default_root() -> PathBuf {
         glib::home_dir().join("opt").join("docker-stacks")
     }
@@ -97,8 +107,11 @@ impl StackManager {
         }
     }
 
-    /// Set a new root path and trigger a refresh.
+    /// Set a new root path, also for the next start, and trigger a refresh.
     pub fn set_root_and_refresh(&self, path: &str) {
+        if let Err(e) = utils::PodsSettings::default().set_string(SETTINGS_KEY, path) {
+            log::error!("Failed to remember the stacks folder: {e}");
+        }
         self.set_root_path(Some(path.to_string()));
         self.refresh();
     }
