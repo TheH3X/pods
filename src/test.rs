@@ -4,6 +4,7 @@ use std::path::Path;
 
 use gettextrs::gettext;
 use gtk::gio;
+use gtk::glib;
 use gtk::prelude::*;
 
 use crate::compose::discovery;
@@ -61,6 +62,17 @@ fn test_stack_pages_open() {
             view::ComposeServiceEditorPage::new(&stack, None);
             view::ComposeServiceEditorPage::new(&stack, Some(&service.name()));
         }
+    }
+
+    for path in [None, Some("/nonexistent")] {
+        let client: Option<&model::Client> = None;
+        let stack_list: model::StackList =
+            glib::Object::builder().property("client", client).build();
+        let manager: model::StackManager = glib::Object::builder()
+            .property("stack-list", stack_list)
+            .property("root-path", path)
+            .build();
+        view::StackCreationPage::new(&manager);
     }
 
     view::PlanReviewPage::new().set_diff(Some("+added".to_owned()));

@@ -22,7 +22,7 @@ mod imp {
           <object class="AdwStatusPage" id="empty_page">
             <property name="icon-name">view-grid-symbolic</property>
             <property name="title">No Stacks Found</property>
-            <property name="description">Open a docker-stacks directory to get started</property>
+            <property name="description">Open a docker-stacks directory or create a stack to get started</property>
             <property name="vexpand">true</property>
             <child>
               <object class="GtkBox">
@@ -63,6 +63,12 @@ mod imp {
                   <object class="GtkSearchEntry" id="search_entry">
                     <property name="hexpand">true</property>
                     <property name="placeholder-text">Search stacks…</property>
+                  </object>
+                </child>
+                <child>
+                  <object class="GtkButton" id="add_stack_button">
+                    <property name="icon-name">list-add-symbolic</property>
+                    <property name="tooltip-text">New Stack</property>
                   </object>
                 </child>
                 <child>
@@ -107,6 +113,9 @@ mod imp {
         pub(super) open_folder_button: gtk::TemplateChild<gtk::Button>,
         #[template_child]
         pub(super) new_stack_button: gtk::TemplateChild<gtk::Button>,
+        /// The same as `new_stack_button`, for when there are stacks already.
+        #[template_child]
+        pub(super) add_stack_button: gtk::TemplateChild<gtk::Button>,
         #[template_child]
         pub(super) refresh_button: gtk::TemplateChild<gtk::Button>,
         /// Bound from client.stack_manager — used for folder selection & refresh.
@@ -184,15 +193,19 @@ mod imp {
                 }
             ));
 
-            // ── New stack button ────────────────────────────────────────────
-            self.new_stack_button.connect_clicked(glib::clone!(
-                #[weak]
-                obj,
-                move |_| {
-                    let nav_page = crate::view::StackEditorPage::new();
-                    crate::utils::navigation_view(&obj).push(&nav_page);
-                }
-            ));
+            // ── New stack buttons ───────────────────────────────────────────
+            for button in [&self.new_stack_button, &self.add_stack_button] {
+                button.connect_clicked(glib::clone!(
+                    #[weak]
+                    obj,
+                    move |_| {
+                        if let Some(mgr) = obj.stack_manager() {
+                            let nav_page = crate::view::StackCreationPage::new(&mgr);
+                            crate::utils::navigation_view(&obj).push(&nav_page);
+                        }
+                    }
+                ));
+            }
 
             // ── Refresh button ──────────────────────────────────────────────
             self.refresh_button.connect_clicked(glib::clone!(

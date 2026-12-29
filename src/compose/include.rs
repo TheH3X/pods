@@ -67,13 +67,12 @@ pub fn read_tree(compose_file: &Path) -> Tree {
     tree
 }
 
-/// Whether the compose file includes others.
+/// Whether the compose file is meant to include others. There may be none yet.
 pub fn has_includes(compose_file: &Path) -> bool {
     fs::read_to_string(compose_file)
         .ok()
         .and_then(|content| serde_yaml::from_str::<serde_yaml::Value>(&content).ok())
-        .and_then(|compose| Some(!compose.get("include")?.as_sequence()?.is_empty()))
-        .unwrap_or_default()
+        .is_some_and(|compose| compose.get("include").is_some_and(|i| i.is_sequence()))
 }
 
 /// The files behind every item of the `include` element of a compose file, in order.

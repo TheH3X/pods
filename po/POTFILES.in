@@ -189,6 +189,7 @@ src/view/scalable_text_view_page.rs
 src/view/search_panel.blp
 src/view/search_panel.rs
 src/view/shortcuts.blp
+src/view/stack_creation_page.rs
 src/view/stack_details_page.rs
 src/view/stack_editor_page.rs
 src/view/stack_network_page.rs
