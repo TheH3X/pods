@@ -191,6 +191,7 @@ src/view/search_panel.rs
 src/view/shortcuts.blp
 src/view/stack_details_page.rs
 src/view/stack_editor_page.rs
+src/view/stack_network_page.rs
 src/view/stack_row.rs
 src/view/top_page_action_bar.blp
 src/view/top_page.blp

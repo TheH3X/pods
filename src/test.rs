@@ -48,6 +48,15 @@ fn test_stack_pages_open() {
             .and_downcast::<model::ComposeService>()
             .unwrap();
         assert_eq!(service.status_label(), gettext("Not created"));
+        view::StackNetworkPage::new(&stack, None);
+        if let Some(network) = stack
+            .network_list()
+            .item(0)
+            .and_downcast::<model::DockerNetwork>()
+        {
+            view::NetworkRow::editable(&network);
+            view::StackNetworkPage::new(&stack, Some(&network.name()));
+        }
         if has_resources {
             view::ComposeServiceEditorPage::new(&stack, None);
             view::ComposeServiceEditorPage::new(&stack, Some(&service.name()));

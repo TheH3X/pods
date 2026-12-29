@@ -7,6 +7,9 @@ use super::syntax::Entry;
 use super::syntax::Names;
 use super::syntax::{self};
 
+/// The network of a project that services are in unless they name others.
+pub const DEFAULT_NETWORK: &str = "default";
+
 /// Layout type for a stack on disk.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StackLayout {
@@ -141,6 +144,36 @@ impl ComposeService {
         self.ports.push(format!("{}:{}", host, container).into());
     }
 
+    /// Whether the service can join networks. Otherwise it uses the one of the host or of another
+    /// container.
+    pub fn can_join_networks(&self) -> bool {
+        !self.extras.contains_key("network_mode")
+    }
+
+    /// The networks that the service is in, whether it names them or not.
+    pub fn joined_networks(&self) -> Vec<String> {
+        if !self.can_join_networks() {
+            Vec::new()
+        } else if self.networks.is_empty() {
+            vec![DEFAULT_NETWORK.to_owned()]
+        } else {
+            self.networks.iter().cloned().collect()
+        }
+    }
+
+    /// Changes the networks that the service is in. It is always in at least the default one.
+    pub fn set_joined_networks(&mut self, names: &[String]) {
+        let joined = self.joined_networks();
+        let is_same = joined.len() == names.len() && joined.iter().all(|name| names.contains(name));
+        if is_same || !self.can_join_networks() {
+            return;
+        }
+        self.networks = match names {
+            [name] if name == DEFAULT_NETWORK => Names::default(),
+            names => self.networks.with_names(names),
+        };
+    }
+
     /// Add a volume/bind mount in "host:container" format.
     pub fn add_volume(&mut self, host: &str, container: &str) {
         self.volumes.push(format!("{}:{}", host, container).into());
@@ -220,6 +253,16 @@ impl Network {
             Some(Value::Object(_)) => true,
             _ => false,
         }
+    }
+
+    /// The name in Docker, if it doesn't depend on the project.
+    pub fn fixed_name(&self) -> Option<&str> {
+        self.external
+            .as_ref()
+            .and_then(|external| external.get("name"))
+            .or_else(|| self.extras.get("name"))
+            .and_then(Value::as_str)
+            .or_else(|| self.is_external().then_some(self.name.as_str()))
     }
 
     /// Extract subnet from IPAM config, if present.
