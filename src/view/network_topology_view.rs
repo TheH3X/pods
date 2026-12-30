@@ -99,22 +99,34 @@ impl NetworkTopologyView {
             return;
         }
 
+        // Readable in both the light and the dark style.
+        let text_color = self.color();
+
         // Extremely basic layout:
         // Services on the left column, Networks on the right column.
         let service_x = width * 0.25;
         let network_x = width * 0.75;
 
         // Draw connections (edges) first so they are behind nodes
-        // In a real app we'd iterate and draw specific connections.
-        // For demonstration of the Cairo integration:
         cr.set_source_rgba(0.3, 0.3, 0.3, 1.0);
         cr.set_line_width(2.0);
 
         if let (sl, nl) = (stack.service_list(), stack.network_list()) {
             for i in 0..sl.n_items() {
                 let sy = height * ((i as f64 + 1.0) / (services as f64 + 1.0));
+                let name = sl
+                    .item(i)
+                    .and_downcast::<crate::model::ComposeService>()
+                    .map(|service| service.name())
+                    .unwrap_or_default();
                 for j in 0..nl.n_items() {
-                    // Just drawing full mesh for mock
+                    let is_connected = nl
+                        .item(j)
+                        .and_downcast::<crate::model::DockerNetwork>()
+                        .is_some_and(|network| network.connected_services().contains(&name));
+                    if !is_connected {
+                        continue;
+                    }
                     let ny = height * ((j as f64 + 1.0) / (networks as f64 + 1.0));
                     cr.move_to(service_x, sy);
                     cr.line_to(network_x, ny);
@@ -135,7 +147,7 @@ impl NetworkTopologyView {
 
                 if let Some(obj) = sl.item(i) {
                     if let Ok(svc) = obj.downcast::<crate::model::ComposeService>() {
-                        cr.set_source_rgba(1.0, 1.0, 1.0, 1.0);
+                        cr.set_source_color(&text_color);
                         cr.set_font_size(12.0);
                         let name = svc.name();
                         let extents = cr.text_extents(&name).unwrap();
@@ -160,7 +172,7 @@ impl NetworkTopologyView {
 
                 if let Some(obj) = nl.item(j) {
                     if let Ok(net) = obj.downcast::<crate::model::DockerNetwork>() {
-                        cr.set_source_rgba(1.0, 1.0, 1.0, 1.0);
+                        cr.set_source_color(&text_color);
                         cr.set_font_size(12.0);
                         let name = net.name();
                         let extents = cr.text_extents(&name).unwrap();

@@ -9,6 +9,7 @@ src/model/abstract_container_list.rs
 src/model/action_list.rs
 src/model/action.rs
 src/model/client.rs
+src/model/compose_service.rs
 src/model/connection_manager.rs
 src/model/connection.rs
 src/model/container_details.rs
@@ -60,6 +61,8 @@ src/view/actions_sidebar.blp
 src/view/actions_sidebar.rs
 src/view/client_view.blp
 src/view/client_view.rs
+src/view/compose_service_editor_page.rs
+src/view/compose_volume_row.rs
 src/view/connection_chooser_page.blp
 src/view/connection_chooser_page.rs
 src/view/connection_creation_page.blp
@@ -186,6 +189,12 @@ src/view/scalable_text_view_page.rs
 src/view/search_panel.blp
 src/view/search_panel.rs
 src/view/shortcuts.blp
+src/view/stack_creation_page.rs
+src/view/stack_details_page.rs
+src/view/stack_editor_page.rs
+src/view/stack_network_page.rs
+src/view/stack_row.rs
+src/view/stacks_panel.rs
 src/view/top_page_action_bar.blp
 src/view/top_page.blp
 src/view/top_page.rs

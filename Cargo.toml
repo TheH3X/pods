@@ -25,9 +25,11 @@ oo7 = { version = "=0.6", default-features = false, features = ["native_crypto",
 pastey = "=0.2"
 podman-api = { version = "=0.11", default-features = false }
 chrono = { version = "=0.4", default-features = false, features = ["std", "clock"] }
+saphyr-parser = "=0.5"
 serde = { version = "=1", features = ["derive"] }
 serde_json = "=1"
 serde_yaml = "=0.9"
+similar = "=2.7"
 simplelog = { version = "=0.12", features = ["paris"] }
 sourceview5 = { version = "=0.11" }
 syslog = "=7"

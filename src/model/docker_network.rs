@@ -19,7 +19,7 @@ mod imp {
         #[property(get, set)]
         pub(super) is_external: std::cell::Cell<bool>,
         #[property(get, set)]
-        pub(super) connected_services_display: std::cell::RefCell<String>,
+        pub(super) connected_services: std::cell::RefCell<Vec<String>>,
     }
 
     #[glib::object_subclass]
@@ -52,12 +52,13 @@ impl DockerNetwork {
         glib::Object::builder().property("name", name).build()
     }
 
-    /// Create from a compose DTO network model.
-    pub fn from_dto(dto: &crate::compose::models::Network) -> Self {
+    /// Create from a compose DTO network model and the names of the services that are in it.
+    pub fn from_dto(dto: &crate::compose::models::Network, services: &[&str]) -> Self {
         let obj = Self::new(&dto.name);
         obj.set_driver(dto.driver.clone());
-        obj.set_is_external(dto.external.unwrap_or(false));
+        obj.set_is_external(dto.is_external());
         obj.set_subnet(dto.subnet());
+        obj.set_connected_services(services.iter().map(ToString::to_string).collect::<Vec<_>>());
         obj
     }
 }

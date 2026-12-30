@@ -10,6 +10,8 @@ mod config;
 mod engine;
 mod model;
 mod rt;
+#[cfg(test)]
+mod test;
 mod view;
 mod widget;
 
@@ -203,7 +205,6 @@ fn init() {
     view::ActionsButton::static_type();
     view::ActionsSidebar::static_type();
     view::ClientView::static_type();
-    view::ComposeEnvRow::static_type();
     view::ComposeExtraFieldRow::static_type();
     view::ComposePortRow::static_type();
     view::ComposeServiceEditorPage::static_type();
@@ -257,6 +258,7 @@ fn init() {
     view::RepoTagSimpleRow::static_type();
     view::ScalableTextViewPage::static_type();
     view::SearchPanel::static_type();
+    view::StackCreationPage::static_type();
     view::StackDetailsPage::static_type();
     view::StackEditorPage::static_type();
     view::StackRow::static_type();

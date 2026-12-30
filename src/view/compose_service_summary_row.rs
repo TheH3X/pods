@@ -13,7 +13,7 @@ mod imp {
     <interface>
       <template class="StacksComposeServiceSummaryRow" parent="GtkListBoxRow">
         <child>
-          <object class="gtk_box">
+          <object class="GtkBox">
             <property name="orientation">horizontal</property>
             <property name="spacing">12</property>
             <property name="margin-top">12</property>
@@ -23,7 +23,7 @@ mod imp {
 
             <!-- Status dot -->
             <child>
-              <object class="gtk_image" id="status_icon">
+              <object class="GtkImage" id="status_icon">
                 <property name="icon-name">radio-symbolic</property>
                 <property name="pixel-size">12</property>
                 <property name="valign">center</property>
@@ -33,22 +33,22 @@ mod imp {
 
             <!-- Name and image info -->
             <child>
-              <object class="gtk_box">
+              <object class="GtkBox">
                 <property name="orientation">vertical</property>
                 <property name="hexpand">true</property>
                 <property name="spacing">2</property>
                 <property name="valign">center</property>
                 <child>
-                  <object class="gtk_label" id="name_label">
+                  <object class="GtkLabel" id="name_label">
                     <property name="halign">start</property>
                     <property name="css-classes">heading</property>
                     <property name="ellipsize">end</property>
                   </object>
                 </child>
                 <child>
-                  <object class="gtk_label" id="image_label">
+                  <object class="GtkLabel" id="image_label">
                     <property name="halign">start</property>
-                    <property name="css-classes">dim-label caption</property>
+                    <property name="css-classes">dim-label&#10;caption</property>
                     <property name="ellipsize">end</property>
                   </object>
                 </child>
@@ -57,17 +57,17 @@ mod imp {
 
             <!-- Port badges -->
             <child>
-              <object class="gtk_label" id="ports_label">
+              <object class="GtkLabel" id="ports_label">
                 <property name="halign">end</property>
                 <property name="valign">center</property>
-                <property name="css-classes">dim-label caption</property>
+                <property name="css-classes">dim-label&#10;caption</property>
                 <property name="visible">false</property>
               </object>
             </child>
 
             <!-- Status badge -->
             <child>
-              <object class="gtk_label" id="status_badge">
+              <object class="GtkLabel" id="status_badge">
                 <property name="halign">end</property>
                 <property name="valign">center</property>
                 <property name="css-classes">status-badge-small</property>
@@ -76,7 +76,7 @@ mod imp {
 
             <!-- Navigate arrow -->
             <child>
-              <object class="gtk_image">
+              <object class="GtkImage">
                 <property name="icon-name">go-next-symbolic</property>
                 <property name="valign">center</property>
                 <property name="css-classes">dim-label</property>
@@ -165,7 +165,9 @@ mod imp {
                     .build();
                 service
                     .bind_property("status-css-class", &*self.status_badge, "css-classes")
-                    .transform_to(|_, class: String| Some(format!("status-badge-small {class}")))
+                    .transform_to(|_, class: String| {
+                        Some(vec!["status-badge-small".to_string(), class])
+                    })
                     .sync_create()
                     .build();
             }

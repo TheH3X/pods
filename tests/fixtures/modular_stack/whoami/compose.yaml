@@ -1,0 +1,12 @@
+name: modular_stack
+
+services:
+  whoami:
+    image: traefik/whoami
+    restart: unless-stopped
+    labels:
+      # Traefik finds the service with these
+      traefik.enable: "true"
+      traefik.http.routers.whoami.rule: Host(`whoami.localhost`)
+    networks:
+      - proxy

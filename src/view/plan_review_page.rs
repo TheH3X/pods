@@ -13,23 +13,23 @@ mod imp {
     <interface>
       <template class="StacksPlanReviewPage" parent="AdwNavigationPage">
         <child>
-          <object class="gtk_box">
+          <object class="GtkBox">
             <property name="orientation">vertical</property>
             <child>
-              <object class="adw_header_bar">
+              <object class="AdwHeaderBar">
                 <child type="end">
-                  <object class="gtk_button" id="deploy_button">
-                    <property name="label">Deploy Plan</property>
+                  <object class="GtkButton" id="save_button">
+                    <property name="label">Save</property>
                     <property name="css-classes">suggested-action</property>
                   </object>
                 </child>
               </object>
             </child>
             <child>
-              <object class="gtk_scrolled_window">
+              <object class="GtkScrolledWindow">
                 <property name="vexpand">true</property>
                 <child>
-                  <object class="sourceview_view" id="source_view">
+                  <object class="GtkSourceView" id="source_view">
                     <property name="editable">false</property>
                     <property name="monospace">true</property>
                     <property name="show-line-numbers">true</property>
@@ -46,7 +46,7 @@ mod imp {
         #[template_child]
         pub(super) source_view: gtk::TemplateChild<sourceview5::View>,
         #[template_child]
-        pub(super) deploy_button: gtk::TemplateChild<gtk::Button>,
+        pub(super) save_button: gtk::TemplateChild<gtk::Button>,
         #[property(get, set = Self::set_diff, nullable)]
         pub(super) diff: std::cell::RefCell<Option<String>>,
     }
@@ -113,5 +113,9 @@ glib::wrapper! {
 impl PlanReviewPage {
     pub fn new() -> Self {
         glib::Object::new()
+    }
+
+    pub fn save_button(&self) -> gtk::Button {
+        self.imp().save_button.get()
     }
 }

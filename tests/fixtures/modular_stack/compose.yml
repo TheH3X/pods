@@ -1,0 +1,10 @@
+name: modular_stack
+
+# One entry for each service folder
+include:
+  - traefik/compose.yml
+  - whoami/compose.yaml
+
+networks:
+  proxy:
+    driver: bridge

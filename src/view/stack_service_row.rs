@@ -28,6 +28,7 @@ mod imp {
                 <property name="valign">center</property>
                 <property name="visible">false</property>
                 <property name="css-classes">accent</property>
+                <property name="tooltip-text">Unsaved changes</property>
               </object>
             </child>
 
@@ -47,10 +48,19 @@ mod imp {
                 <child>
                   <object class="GtkLabel" id="image_label">
                     <property name="halign">start</property>
-                    <property name="css-classes">dim-label caption</property>
+                    <property name="css-classes">dim-label&#10;caption</property>
                     <property name="ellipsize">end</property>
                   </object>
                 </child>
+              </object>
+            </child>
+
+            <child>
+              <object class="GtkButton" id="remove_button">
+                <property name="icon-name">user-trash-symbolic</property>
+                <property name="valign">center</property>
+                <property name="tooltip-text">Remove</property>
+                <property name="css-classes">flat&#10;destructive-action</property>
               </object>
             </child>
 
@@ -74,6 +84,8 @@ mod imp {
         pub(super) image_label: gtk::TemplateChild<gtk::Label>,
         #[template_child]
         pub(super) dirty_indicator: gtk::TemplateChild<gtk::Label>,
+        #[template_child]
+        pub(super) remove_button: gtk::TemplateChild<gtk::Button>,
         #[property(get, set = Self::set_service, nullable)]
         pub(super) service: glib::WeakRef<crate::model::ComposeService>,
     }
@@ -145,5 +157,9 @@ glib::wrapper! {
 impl StackServiceRow {
     pub fn new() -> Self {
         glib::Object::new()
+    }
+
+    pub fn remove_button(&self) -> gtk::Button {
+        self.imp().remove_button.get()
     }
 }

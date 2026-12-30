@@ -51,6 +51,8 @@ mod imp {
         pub(super) stack_name: OnceCell<Option<String>>,
         #[property(get, set, construct_only, nullable)]
         pub(super) compose_service: OnceCell<Option<String>>,
+        #[property(get, set, construct_only, nullable)]
+        pub(super) compose_working_dir: OnceCell<Option<String>>,
         #[property(get, set, construct_only)]
         pub(super) mounts: OnceCell<BoxedMounts>,
         #[property(get, set, construct)]
@@ -197,6 +199,12 @@ impl Container {
             .property(
                 "compose-service",
                 dto.labels.get("com.docker.compose.service").cloned(),
+            )
+            .property(
+                "compose-working-dir",
+                dto.labels
+                    .get("com.docker.compose.project.working_dir")
+                    .cloned(),
             )
             .property("mounts", BoxedMounts::from(dto.mounts))
             .property("name", dto.name)

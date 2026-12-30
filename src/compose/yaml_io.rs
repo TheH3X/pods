@@ -40,42 +40,6 @@ pub fn read_compose_file(
     Ok((compose.services, compose.networks))
 }
 
-/// Write services and networks to a compose file, preserving existing extras.
-///
-/// If the file already exists, its `extras` (unmodeled top-level keys like `volumes:`, `configs:`)
-/// are preserved. A header comment is written to indicate managed sections.
-pub fn write_compose_file(
-    path: &Path,
-    services: &IndexMap<String, ComposeService>,
-    networks: &IndexMap<String, Network>,
-) -> Result<(), anyhow::Error> {
-    let mut compose = if path.exists() {
-        let content = fs::read_to_string(path)?;
-        serde_yaml::from_str::<ComposeFile>(&content).unwrap_or_default()
-    } else {
-        ComposeFile::default()
-    };
-
-    compose.services = services.clone();
-    compose.networks = networks.clone();
-
-    let yaml = serde_yaml::to_string(&compose)?;
-
-    // Write with managed header comment
-    let output = format!(
-        "# Managed by Stacks — modeled keys (services, networks) are auto-generated\n{}",
-        yaml
-    );
-
-    // Ensure parent directory exists
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
-    }
-
-    fs::write(path, output)?;
-    Ok(())
-}
-
 /// Parse a compose YAML string into a ComposeFile.
 pub fn parse_compose_string(content: &str) -> Result<ComposeFile, anyhow::Error> {
     let compose: ComposeFile = serde_yaml::from_str(content)?;
@@ -184,36 +148,6 @@ services:
         assert_eq!(
             traefik.labels.get("traefik.enable"),
             Some(&"true".to_string())
-        );
-    }
-
-    #[test]
-    fn test_write_and_read_compose_file() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("compose.yml");
-
-        let mut services = IndexMap::new();
-        services.insert(
-            "web".to_string(),
-            ComposeService::new("web", "nginx:alpine"),
-        );
-
-        let networks = IndexMap::new();
-
-        write_compose_file(&path, &services, &networks).unwrap();
-
-        // Verify the file was written
-        assert!(path.exists());
-        let content = fs::read_to_string(&path).unwrap();
-        assert!(content.contains("Managed by Stacks"));
-        assert!(content.contains("nginx:alpine"));
-
-        // Re-read
-        let (read_services, _) = read_compose_file(&path).unwrap();
-        assert_eq!(read_services.len(), 1);
-        assert_eq!(
-            read_services.get("web").unwrap().image.as_deref(),
-            Some("nginx:alpine")
         );
     }
 

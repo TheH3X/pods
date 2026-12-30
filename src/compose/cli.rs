@@ -1,7 +1,14 @@
-use anyhow::{Context, Result};
+use std::collections::HashMap;
 use std::path::Path;
+use std::path::PathBuf;
 use std::process::Stdio;
+
+use anyhow::Context;
+use anyhow::Result;
 use tokio::process::Command;
+
+use super::discovery;
+use super::models::StackLayout;
 
 /// Result of running a compose command.
 #[derive(Debug, Clone)]
@@ -10,6 +17,18 @@ pub struct ComposeResult {
     pub stdout: String,
     pub stderr: String,
     pub exit_code: i32,
+}
+
+impl ComposeResult {
+    /// The line that says what went wrong. Docker Compose prints it last, after the progress.
+    fn error_summary(&self) -> String {
+        self.stderr
+            .lines()
+            .map(str::trim)
+            .rfind(|line| !line.is_empty())
+            .map(str::to_owned)
+            .unwrap_or_else(|| format!("docker compose exited with code {}", self.exit_code))
+    }
 }
 
 /// Which compose subcommand to run.
@@ -73,27 +92,27 @@ fn find_docker_binary() -> String {
     std::env::var("DOCKER_COMPOSE_BIN").unwrap_or_else(|_| "docker".to_string())
 }
 
-/// Run a `docker compose` command in the given stack directory.
+/// Run a `docker compose` command in the directory of a compose file.
 ///
 /// This shells out to the `docker compose` CLI, preserving full compatibility
 /// with upstream Docker Compose behavior.
 pub async fn run_compose_command(
-    stack_path: &Path,
+    dir: &Path,
+    project: Option<&str>,
     action: ComposeAction,
-    compose_file: Option<&str>,
 ) -> Result<ComposeResult> {
     let docker = find_docker_binary();
     let mut cmd = Command::new(&docker);
 
-    // Base args: docker compose -f <file> <action>
+    // Base args: docker compose -p <project> <action>
     cmd.arg("compose");
 
-    if let Some(file) = compose_file {
-        cmd.arg("-f").arg(file);
+    if let Some(project) = project {
+        cmd.arg("-p").arg(project);
     }
 
     cmd.args(action.to_args());
-    cmd.current_dir(stack_path);
+    cmd.current_dir(dir);
     cmd.stdout(Stdio::piped());
     cmd.stderr(Stdio::piped());
 
@@ -101,15 +120,13 @@ pub async fn run_compose_command(
         "Running: {} compose {} in {}",
         docker,
         action.to_args().join(" "),
-        stack_path.display()
+        dir.display()
     );
 
-    let output = cmd.output().await.with_context(|| {
-        format!(
-            "Failed to execute docker compose in {}",
-            stack_path.display()
-        )
-    })?;
+    let output = cmd
+        .output()
+        .await
+        .with_context(|| format!("Failed to execute {docker} compose in {}", dir.display()))?;
 
     let stdout = String::from_utf8_lossy(&output.stdout).to_string();
     let stderr = String::from_utf8_lossy(&output.stderr).to_string();
@@ -127,42 +144,111 @@ pub async fn run_compose_command(
     })
 }
 
-/// Run `docker compose up -d` for a stack.
-pub async fn compose_up(stack_path: &Path) -> Result<ComposeResult> {
-    run_compose_command(
-        stack_path,
-        ComposeAction::Up {
-            detach: true,
-            build: false,
-        },
-        None,
-    )
-    .await
+/// Run a `docker compose` command for every compose file of a stack.
+///
+/// The files of a nested stack are run one by one from their own directory, so that relative paths,
+/// `.env` and override files work as usual. They share one project, named after the stack.
+///
+/// `projects` maps the directories that already have containers to the project of those. It is kept,
+/// so that a service that was started by hand can be stopped, and isn't created a second time.
+///
+/// A failing file doesn't keep the others from being run. The error names all that failed.
+pub async fn run_stack_command(
+    stack_path: &Path,
+    layout: &StackLayout,
+    projects: &HashMap<PathBuf, String>,
+    action: ComposeAction,
+) -> Result<()> {
+    let files = discovery::list_compose_files(stack_path, layout);
+    anyhow::ensure!(
+        !files.is_empty(),
+        "No compose file found in {}",
+        stack_path.display()
+    );
+
+    let mut errors = Vec::new();
+    for file in files {
+        let dir = file.parent().unwrap_or(stack_path);
+        let project = projects.get(dir).cloned().or_else(|| match layout {
+            StackLayout::Flat | StackLayout::Modular => None,
+            StackLayout::Nested => nested_project_name(stack_path, &file),
+        });
+
+        let error = match run_compose_command(dir, project.as_deref(), action.clone()).await {
+            Ok(result) if result.success => continue,
+            Ok(result) => result.error_summary(),
+            Err(e) => format!("{e:#}"),
+        };
+        errors.push(match dir.strip_prefix(stack_path) {
+            Ok(service) if !service.as_os_str().is_empty() => {
+                format!("{}: {error}", service.display())
+            }
+            _ => error,
+        });
+    }
+
+    anyhow::ensure!(errors.is_empty(), "{}", errors.join("; "));
+    Ok(())
 }
 
-/// Run `docker compose down` for a stack.
-pub async fn compose_down(stack_path: &Path) -> Result<ComposeResult> {
-    run_compose_command(
-        stack_path,
-        ComposeAction::Down {
-            remove_volumes: false,
-        },
-        None,
-    )
-    .await
+/// The project name for a file of a nested stack, or `None` if the file sets one itself.
+fn nested_project_name(stack_path: &Path, compose_file: &Path) -> Option<String> {
+    let has_name = std::fs::read_to_string(compose_file)
+        .ok()
+        .and_then(|content| serde_yaml::from_str::<serde_yaml::Value>(&content).ok())
+        .is_some_and(|compose| compose.get("name").is_some());
+    if has_name {
+        return None;
+    }
+
+    project_name(stack_path)
 }
 
-/// Run `docker compose pull` for a stack.
-pub async fn compose_pull(stack_path: &Path) -> Result<ComposeResult> {
-    run_compose_command(stack_path, ComposeAction::Pull, None).await
+/// The project name that Docker Compose derives from a directory.
+pub(super) fn project_name(stack_path: &Path) -> Option<String> {
+    let name: String = stack_path
+        .file_name()?
+        .to_string_lossy()
+        .to_lowercase()
+        .chars()
+        .filter(|c| matches!(c, 'a'..='z' | '0'..='9' | '_' | '-'))
+        .collect();
+    let name = name.trim_start_matches(['_', '-']);
+    (!name.is_empty()).then(|| name.to_owned())
 }
 
-/// Run `docker compose ps` and return output.
-pub async fn compose_ps(stack_path: &Path) -> Result<ComposeResult> {
-    run_compose_command(stack_path, ComposeAction::Ps, None).await
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-/// Run `docker compose config` to validate/render the compose file.
-pub async fn compose_config(stack_path: &Path) -> Result<ComposeResult> {
-    run_compose_command(stack_path, ComposeAction::Config, None).await
+    #[test]
+    fn test_nested_project_name() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let stack = tmp.path().join("_My Stack.2");
+        std::fs::create_dir(&stack).unwrap();
+        let file = stack.join("compose.yml");
+
+        std::fs::write(&file, "services: {}").unwrap();
+        assert_eq!(
+            nested_project_name(&stack, &file).as_deref(),
+            Some("mystack2")
+        );
+
+        std::fs::write(&file, "name: custom\nservices: {}").unwrap();
+        assert_eq!(nested_project_name(&stack, &file), None);
+    }
+
+    #[test]
+    fn test_error_summary_is_the_last_line() {
+        let result = ComposeResult {
+            success: false,
+            stdout: String::new(),
+            stderr: "Container a Creating\nError response from daemon: conflict\n\n".to_owned(),
+            exit_code: 1,
+        };
+        assert_eq!(
+            result.error_summary(),
+            "Error response from daemon: conflict"
+        );
+    }
 }

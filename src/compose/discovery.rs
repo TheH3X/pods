@@ -1,8 +1,13 @@
-use super::models::{Stack, StackLayout};
-use super::yaml_io;
-use anyhow::Result;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
+use std::path::PathBuf;
+
+use anyhow::Result;
+
+use super::include;
+use super::models::Network;
+use super::models::Stack;
+use super::models::StackLayout;
 
 /// Known compose file names, in priority order.
 const COMPOSE_FILE_NAMES: &[&str] = &[
@@ -31,9 +36,9 @@ pub fn scan_root(root_path: &Path) -> Result<Vec<Stack>> {
                 continue;
             }
 
-            // Check if it's a valid stack
-            if let Ok(stack) = scan_stack(&path) {
-                stacks.push(stack);
+            match scan_stack(&path) {
+                Ok(stack) => stacks.push(stack),
+                Err(e) => log::error!("Failed to scan stack {}: {e}", path.display()),
             }
         }
     }
@@ -43,6 +48,9 @@ pub fn scan_root(root_path: &Path) -> Result<Vec<Stack>> {
 }
 
 /// Scan a single directory as a stack, detecting its layout and parsing compose files.
+///
+/// A compose file that can't be parsed doesn't fail the scan. It is reported in `Stack::error`, so
+/// that the stack stays visible.
 pub fn scan_stack(stack_path: &Path) -> Result<Stack> {
     let name = stack_path
         .file_name()
@@ -52,61 +60,28 @@ pub fn scan_stack(stack_path: &Path) -> Result<Stack> {
 
     let layout = detect_layout(stack_path);
     let mut services = Vec::new();
-    let mut networks = Vec::new();
+    let mut networks: Vec<Network> = Vec::new();
+    let mut errors = Vec::new();
 
-    match layout {
-        StackLayout::Flat => {
-            // Find and read the compose file
-            if let Some(compose_file) = find_compose_file(stack_path) {
-                let (s, n) = yaml_io::read_compose_file(&compose_file)?;
-                for (svc_name, mut svc) in s.into_iter() {
-                    svc.name = svc_name;
-                    svc.folder_path = None; // Flat layout has no per-service folder
-                    services.push(svc);
-                }
-                for (net_name, mut net) in n.into_iter() {
-                    net.name = net_name;
-                    networks.push(net);
-                }
+    for compose_file in list_compose_files(stack_path, &layout) {
+        let tree = include::read_tree(&compose_file);
+
+        services.extend(tree.services.into_iter().map(|mut service| {
+            if layout == StackLayout::Nested {
+                service.folder_path = compose_file.parent().map(Path::to_owned);
+            }
+            service
+        }));
+        for network in tree.networks {
+            if !networks.iter().any(|known| known.name == network.name) {
+                networks.push(network);
             }
         }
-        StackLayout::Nested => {
-            // Read each subdirectory's compose file
-            let mut entries: Vec<_> = fs::read_dir(stack_path)?.filter_map(|e| e.ok()).collect();
-            entries.sort_by_key(|e| e.file_name());
-
-            for entry in entries {
-                let path = entry.path();
-                if path.is_dir() {
-                    // Skip hidden directories
-                    if path
-                        .file_name()
-                        .map_or(false, |n| n.to_string_lossy().starts_with('.'))
-                    {
-                        continue;
-                    }
-
-                    if let Some(compose_file) = find_compose_file(&path) {
-                        let (s, n) = yaml_io::read_compose_file(&compose_file).unwrap_or_default();
-                        for (svc_name, mut svc) in s.into_iter() {
-                            svc.name = svc_name;
-                            svc.folder_path = Some(path.clone());
-                            services.push(svc);
-                        }
-                        for (net_name, mut net) in n.into_iter() {
-                            net.name = net_name.clone();
-                            // Deduplicate networks
-                            if !networks
-                                .iter()
-                                .any(|n: &super::models::Network| n.name == net_name)
-                            {
-                                networks.push(net);
-                            }
-                        }
-                    }
-                }
-            }
-        }
+        errors.extend(tree.errors.into_iter().map(|(file, e)| {
+            log::warn!("Problem in {}: {e}", file.display());
+            let file = file.strip_prefix(stack_path).unwrap_or(&file);
+            format!("{}: {e}", file.display())
+        }));
     }
 
     Ok(Stack {
@@ -115,6 +90,7 @@ pub fn scan_stack(stack_path: &Path) -> Result<Stack> {
         layout,
         services,
         networks,
+        error: (!errors.is_empty()).then(|| errors.join("\n")),
     })
 }
 
@@ -124,14 +100,19 @@ pub fn focused_stack(root_path: &Path, stack_name: &str) -> Result<Stack> {
     scan_stack(&stack_path)
 }
 
-/// Detect whether a stack uses FLAT or NESTED layout.
+/// Detect which layout a stack uses.
 ///
 /// - FLAT: The stack directory itself contains a compose file
+/// - MODULAR: That compose file includes others
 /// - NESTED: The stack directory contains subdirectories with compose files
 pub fn detect_layout(stack_path: &Path) -> StackLayout {
-    // If the root has a compose file, it's FLAT
-    if find_compose_file(stack_path).is_some() {
-        return StackLayout::Flat;
+    // If the root has a compose file, it's FLAT or MODULAR
+    if let Some(compose_file) = find_compose_file(stack_path) {
+        return if include::has_includes(&compose_file) {
+            StackLayout::Modular
+        } else {
+            StackLayout::Flat
+        };
     }
 
     // Otherwise check if any subdirectory has a compose file → NESTED
@@ -184,12 +165,12 @@ pub fn is_stack_directory(path: &Path) -> bool {
     false
 }
 
-/// Get a list of all compose files in a stack (for both layouts).
+/// Get the compose files that a stack is run with. They may include others.
 pub fn list_compose_files(stack_path: &Path, layout: &StackLayout) -> Vec<PathBuf> {
     let mut files = Vec::new();
 
     match layout {
-        StackLayout::Flat => {
+        StackLayout::Flat | StackLayout::Modular => {
             if let Some(f) = find_compose_file(stack_path) {
                 files.push(f);
             }
@@ -198,7 +179,8 @@ pub fn list_compose_files(stack_path: &Path, layout: &StackLayout) -> Vec<PathBu
             if let Ok(entries) = fs::read_dir(stack_path) {
                 for entry in entries.flatten() {
                     let path = entry.path();
-                    if path.is_dir() {
+                    let is_hidden = entry.file_name().to_string_lossy().starts_with('.');
+                    if path.is_dir() && !is_hidden {
                         if let Some(f) = find_compose_file(&path) {
                             files.push(f);
                         }
@@ -210,6 +192,14 @@ pub fn list_compose_files(stack_path: &Path, layout: &StackLayout) -> Vec<PathBu
     }
 
     files
+}
+
+/// Get all files that define a stack, including those that others include.
+pub fn source_files(stack_path: &Path) -> Vec<PathBuf> {
+    list_compose_files(stack_path, &detect_layout(stack_path))
+        .iter()
+        .flat_map(|file| include::read_tree(file).files)
+        .collect()
 }
 
 #[cfg(test)]
@@ -301,6 +291,40 @@ mod tests {
     }
 
     #[test]
+    fn test_unreadable_files_are_reported() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let write = |file: &str, content: &str| {
+            let path = tmp.path().join(file);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, content).unwrap();
+        };
+        write("flat/compose.yml", "services: [");
+        write("nested/bad/compose.yml", "services: [");
+        write(
+            "nested/good/compose.yml",
+            "services:\n  good:\n    image: x\n",
+        );
+
+        let stacks = scan_root(tmp.path()).unwrap();
+        assert_eq!(stacks.len(), 2);
+        assert!(
+            stacks[0]
+                .error
+                .as_ref()
+                .unwrap()
+                .starts_with("compose.yml: ")
+        );
+        assert!(
+            stacks[1]
+                .error
+                .as_ref()
+                .unwrap()
+                .starts_with("bad/compose.yml: ")
+        );
+        assert_eq!(stacks[1].services.len(), 1);
+    }
+
+    #[test]
     fn test_scan_nonexistent_root() {
         let stacks = scan_root(Path::new("/nonexistent/path")).unwrap();
         assert!(stacks.is_empty());
@@ -315,6 +339,36 @@ mod tests {
             let stack = stack.unwrap();
             assert_eq!(stack.name, "web");
         }
+    }
+
+    #[test]
+    fn test_scan_modular_stack() {
+        let path = fixtures_dir().join("modular_stack");
+        let stack = scan_stack(&path).unwrap();
+        assert_eq!(stack.layout, StackLayout::Modular);
+        assert_eq!(stack.error, None);
+
+        let services: Vec<_> = stack
+            .services
+            .iter()
+            .map(|s| (s.name.as_str(), s.compose_file.clone().unwrap()))
+            .collect();
+        assert_eq!(
+            services,
+            [
+                ("traefik", path.join("traefik/compose.yml")),
+                ("whoami", path.join("whoami/compose.yaml")),
+            ]
+        );
+        // The network that the services share is only listed once.
+        assert_eq!(stack.networks.len(), 1);
+
+        // Docker Compose is only run for the parent file.
+        assert_eq!(
+            list_compose_files(&path, &stack.layout),
+            [path.join("compose.yml")]
+        );
+        assert_eq!(source_files(&path).len(), 3);
     }
 
     /// Verifies that when both a root-level compose file AND service subdirectories exist,

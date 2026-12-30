@@ -92,7 +92,7 @@ template $PdsClientView: Widget {
                   styles [
                     "navigation-sidebar",
                   ]
-                  row-activated => $on_sidebar_row_activated();
+                  row-activated => $on_sidebar_row_activated() swapped;
                   selection-mode: browse;
 
                   ListBoxRow containers_row {

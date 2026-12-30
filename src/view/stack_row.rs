@@ -1,3 +1,4 @@
+use gettextrs::gettext;
 use gtk::glib;
 use gtk::glib::Properties;
 use gtk::glib::subclass::prelude::*;
@@ -47,7 +48,7 @@ mod imp {
                 <child>
                   <object class="GtkLabel" id="subtitle_label">
                     <property name="halign">start</property>
-                    <property name="css-classes">dim-label caption</property>
+                    <property name="css-classes">dim-label&#10;caption</property>
                     <property name="ellipsize">end</property>
                   </object>
                 </child>
@@ -62,19 +63,19 @@ mod imp {
                 <property name="valign">center</property>
                 <child>
                   <object class="GtkLabel" id="running_badge">
-                    <property name="css-classes">status-badge-small container-status-running</property>
+                    <property name="css-classes">status-badge-small&#10;container-status-running</property>
                     <property name="visible">false</property>
                   </object>
                 </child>
                 <child>
                   <object class="GtkLabel" id="stopped_badge">
-                    <property name="css-classes">status-badge-small container-status-not-running</property>
+                    <property name="css-classes">status-badge-small&#10;container-status-not-running</property>
                     <property name="visible">false</property>
                   </object>
                 </child>
                 <child>
                   <object class="GtkLabel" id="error_badge">
-                    <property name="css-classes">status-badge-small container-status-dead</property>
+                    <property name="css-classes">status-badge-small&#10;container-status-dead</property>
                     <property name="visible">false</property>
                   </object>
                 </child>
@@ -154,37 +155,54 @@ mod imp {
                     .sync_create()
                     .build();
 
-                // Build subtitle from service count and layout
-                let service_count = stack.service_count();
-                let layout = stack.layout_type().unwrap_or_default();
-                let layout_str = if layout == "nested" { "nested" } else { "flat" };
-                self.subtitle_label.set_label(&format!(
-                    "{} service{} · {} layout",
-                    service_count,
-                    if service_count == 1 { "" } else { "s" },
-                    layout_str,
+                self.update_subtitle(stack);
+                stack.connect_layout_type_notify(glib::clone!(
+                    #[weak(rename_to = row)]
+                    self,
+                    move |stack| row.update_subtitle(stack)
                 ));
 
                 // Status badges
-                let running = stack.running_count();
-                let stopped = stack.stopped_count();
-                let errors = stack.error_count();
-
-                if running > 0 {
-                    self.running_badge.set_label(&running.to_string());
-                    self.running_badge.set_visible(true);
-                }
-                if stopped > 0 {
-                    self.stopped_badge.set_label(&stopped.to_string());
-                    self.stopped_badge.set_visible(true);
-                }
-                if errors > 0 {
-                    self.error_badge.set_label(&errors.to_string());
-                    self.error_badge.set_visible(true);
+                for (property, badge) in [
+                    ("running-count", &self.running_badge),
+                    ("stopped-count", &self.stopped_badge),
+                    ("error-count", &self.error_badge),
+                ] {
+                    stack
+                        .bind_property(property, &**badge, "label")
+                        .transform_to(|_, count: u32| Some(count.to_string()))
+                        .sync_create()
+                        .build();
+                    stack
+                        .bind_property(property, &**badge, "visible")
+                        .transform_to(|_, count: u32| Some(count > 0))
+                        .sync_create()
+                        .build();
                 }
             }
 
             self.stack.set(value);
+        }
+
+        fn update_subtitle(&self, stack: &crate::model::Stack) {
+            let error = stack.error();
+            self.obj().set_tooltip_text(error.as_deref());
+
+            if error.is_some() {
+                self.subtitle_label
+                    .set_label(&gettext("Some compose files have problems"));
+                self.subtitle_label.set_css_classes(&["error", "caption"]);
+                return;
+            }
+
+            // Build subtitle from service count and layout
+            let service_count = stack.service_count();
+            self.subtitle_label.set_label(&format!(
+                "{} service{} · {} layout",
+                service_count,
+                if service_count == 1 { "" } else { "s" },
+                stack.layout_type().unwrap_or_default(),
+            ));
         }
     }
 }
