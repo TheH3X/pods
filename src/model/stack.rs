@@ -22,6 +22,9 @@ mod imp {
     #[derive(Debug, Default, Properties)]
     #[properties(wrapper_type = super::Stack)]
     pub(crate) struct Stack {
+        /// The client whose containers are linked to the services.
+        #[property(get, set, nullable)]
+        pub(super) client: glib::WeakRef<model::Client>,
         #[property(get, set)]
         pub(super) name: std::cell::RefCell<String>,
         #[property(get)]
@@ -217,6 +220,11 @@ impl Stack {
             Some("modular") => StackLayout::Modular,
             _ => StackLayout::Nested,
         }
+    }
+
+    /// The URL of the engine that the stack runs on.
+    pub fn engine_url(&self) -> Option<String> {
+        self.client().map(|client| client.connection().url())
     }
 
     /// The compose projects of the existing containers, by the directory of their compose file.

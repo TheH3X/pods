@@ -99,7 +99,11 @@ impl StackList {
                     stack.reload();
                     store.append(stack);
                 }
-                None => store.append(&crate::model::Stack::from_dto(dto)),
+                None => {
+                    let stack = crate::model::Stack::from_dto(dto);
+                    stack.set_client(self.client());
+                    store.append(&stack);
+                }
             }
         }
 
