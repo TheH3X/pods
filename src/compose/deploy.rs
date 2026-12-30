@@ -329,55 +329,53 @@ impl<'a> Changes<'a> {
             if self.plan.source(name).is_none_or(|source| source != file) {
                 continue;
             }
-            let after = working.services.get(name).filter(|_| is_target(name));
+            let current = self.plan.current_name(name).filter(|name| is_target(name));
+            let after = current.and_then(|current| working.services.get_key_value(current));
             let before = service_value(before)?;
-            let after_value = after.map(service_value).transpose()?;
-            if after_value.as_ref() == Some(&before) {
+            let after_value = after
+                .map(|(_, service)| service_value(service))
+                .transpose()?;
+            if current == Some(name) && after_value.as_ref() == Some(&before) {
                 continue;
             }
             ensure!(
                 old_services.get(name.as_str()) == Some(&before),
                 "The service “{name}” was changed on disk in the meantime"
             );
-            match (after, after_value) {
-                (Some(after), Some(value)) => {
-                    changed.insert(name, (after, value));
-                }
-                _ => removed.push(name),
+            let (Some((current, after)), Some(value)) = (after, after_value) else {
+                removed.push(name);
+                continue;
+            };
+            if current != name {
+                ensure!(
+                    old_services.get(current.as_str()).is_none(),
+                    "The file already has a service “{current}”"
+                );
+                text = yaml_edit::rename_key(&text, "services", name, current)?;
+                old_services = old_services
+                    .into_iter()
+                    .map(|(key, value)| match key.as_str() == Some(name) {
+                        true => (Value::from(current.as_str()), value),
+                        false => (key, value),
+                    })
+                    .collect();
+                // The check at the end only sees what is changed after this.
+                ensure!(
+                    services(&yaml_io::parse_compose_string(&text)?.services)? == old_services,
+                    "The service “{name}” can't be renamed without affecting others"
+                );
+            }
+            if value != before {
+                changed.insert(current, (after, value));
             }
         }
         for (name, service) in &working.services {
-            if is_target(name) && !original.services.contains_key(name) {
+            if is_target(name) && self.plan.origin(name).is_none() {
                 ensure!(
                     old_services.get(name.as_str()).is_none(),
                     "The file already has a service “{name}”"
                 );
                 changed.insert(name, (service, service_value(service)?));
-            }
-        }
-
-        // A renamed service is one that disappeared while an identical one appeared.
-        for name in std::mem::take(&mut removed) {
-            let renamed = changed
-                .iter()
-                .find(|(new, (_, value))| {
-                    !original.services.contains_key(**new)
-                        && old_services.get(name.as_str()) == Some(value)
-                })
-                .map(|(new, _)| *new);
-            match renamed {
-                Some(new) => {
-                    text = yaml_edit::rename_key(&text, "services", name, new)?;
-                    changed.shift_remove(new);
-                    old_services = old_services
-                        .into_iter()
-                        .map(|(key, value)| match key.as_str() == Some(name) {
-                            true => (Value::from(new.as_str()), value),
-                            false => (key, value),
-                        })
-                        .collect();
-                }
-                None => removed.push(name),
             }
         }
 
@@ -814,11 +812,46 @@ volumes:
     #[test]
     fn test_rename_keeps_comments() {
         let mut stack = Fixture::new(&[("compose.yml", WEB)]);
-        stack
-            .plan
-            .apply_edit(ServiceEdit::Rename("web".to_owned(), "www".to_owned()));
+        stack.plan.rename("web", "www").unwrap();
         stack.write().unwrap();
         assert_eq!(stack.read("compose.yml"), WEB.replace("web:", "www:"));
+
+        // Also together with other changes.
+        let mut stack = Fixture::new(&[("compose.yml", WEB)]);
+        stack.plan.rename("web", "www").unwrap();
+        stack.modify("www", |www| www.image = Some("nginx:2".to_owned()));
+        stack.write().unwrap();
+        assert_eq!(
+            stack.read("compose.yml"),
+            WEB.replace("web:", "www:").replace("nginx:1", "nginx:2")
+        );
+    }
+
+    #[test]
+    fn test_rename_across_files() {
+        let parent = "include: [web/compose.yml, db/compose.yml]\n";
+        let web = "services:\n  web:\n    image: x\n    depends_on: # first\n      - db # sql\n";
+        let mut stack = Fixture::new(&[
+            ("compose.yml", parent),
+            ("web/compose.yml", web),
+            ("db/compose.yml", "services:\n  db: # d\n    image: y\n"),
+        ]);
+        stack.plan.rename("db", "pg").unwrap();
+
+        // The folder keeps its name, because the data is in there.
+        assert_eq!(
+            stack.write().unwrap(),
+            ["db/compose.yml", "web/compose.yml"]
+        );
+        assert_eq!(
+            stack.read("db/compose.yml"),
+            "services:\n  pg: # d\n    image: y\n"
+        );
+        assert_eq!(
+            stack.read("web/compose.yml"),
+            web.replace("- db #", "- pg #")
+        );
+        assert_eq!(discovery::scan_stack(&stack.path).unwrap().error, None);
     }
 
     #[test]

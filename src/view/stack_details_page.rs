@@ -329,6 +329,11 @@ mod imp {
             let Some(root_path) = stack.root_path() else {
                 return;
             };
+            // Without it, Docker Compose would use whichever engine is the default one.
+            let Some(engine_url) = stack.engine_url() else {
+                log::error!("Stack “{}” has no connection", stack.name());
+                return;
+            };
             let layout = stack.layout();
             let projects = stack.projects();
             let name = stack.name();
@@ -354,7 +359,14 @@ mod imp {
             let page = self.obj().downgrade();
 
             rt::Promise::new(async move {
-                cli::run_stack_command(Path::new(&root_path), &layout, &projects, action).await
+                cli::run_stack_command(
+                    &engine_url,
+                    Path::new(&root_path),
+                    &layout,
+                    &projects,
+                    action,
+                )
+                .await
             })
             .defer(glib::clone!(
                 #[strong]

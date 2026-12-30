@@ -92,17 +92,56 @@ fn find_docker_binary() -> String {
     std::env::var("DOCKER_COMPOSE_BIN").unwrap_or_else(|_| "docker".to_string())
 }
 
-/// Run a `docker compose` command in the directory of a compose file.
+/// Let a `docker` command use the engine at the URL of a connection.
+///
+/// `DOCKER_HOST` takes precedence over the Docker context, which would be used otherwise. The URL
+/// is adapted so that the command ends up at the same engine as the app, whose Docker client also
+/// accepts `http` and `https`, and uses the default port of those if there is none.
+fn use_engine(cmd: &mut Command, engine_url: &str) {
+    let (scheme, address) = engine_url.split_once("://").unwrap_or(("", engine_url));
+
+    let host = match scheme {
+        "tcp" | "http" => format!("tcp://{}", with_port(address, 80)),
+        "https" => {
+            cmd.env("DOCKER_TLS_VERIFY", "1");
+            format!("tcp://{}", with_port(address, 443))
+        }
+        _ => {
+            // These are meant for another engine, and the command fails without the certificates.
+            cmd.env_remove("DOCKER_TLS_VERIFY");
+            cmd.env_remove("DOCKER_TLS");
+            engine_url.to_owned()
+        }
+    };
+    cmd.env("DOCKER_HOST", host);
+    cmd.env_remove("DOCKER_CONTEXT");
+}
+
+/// Add the port to an address like `host/path` if it has none.
+fn with_port(address: &str, port: u16) -> String {
+    let (authority, path) = address.split_at(address.find('/').unwrap_or(address.len()));
+    // The colons within the brackets of an IPv6 address don't count.
+    let host_end = authority.rfind(']').unwrap_or(0);
+    if authority[host_end..].contains(':') {
+        address.to_owned()
+    } else {
+        format!("{authority}:{port}{path}")
+    }
+}
+
+/// Run a `docker compose` command in the directory of a compose file, on the engine at the URL.
 ///
 /// This shells out to the `docker compose` CLI, preserving full compatibility
 /// with upstream Docker Compose behavior.
 pub async fn run_compose_command(
+    engine_url: &str,
     dir: &Path,
     project: Option<&str>,
     action: ComposeAction,
 ) -> Result<ComposeResult> {
     let docker = find_docker_binary();
     let mut cmd = Command::new(&docker);
+    use_engine(&mut cmd, engine_url);
 
     // Base args: docker compose -p <project> <action>
     cmd.arg("compose");
@@ -117,10 +156,11 @@ pub async fn run_compose_command(
     cmd.stderr(Stdio::piped());
 
     log::info!(
-        "Running: {} compose {} in {}",
+        "Running: {} compose {} in {} on {}",
         docker,
         action.to_args().join(" "),
-        dir.display()
+        dir.display(),
+        engine_url
     );
 
     let output = cmd
@@ -144,7 +184,7 @@ pub async fn run_compose_command(
     })
 }
 
-/// Run a `docker compose` command for every compose file of a stack.
+/// Run a `docker compose` command for every compose file of a stack, on the engine at the URL.
 ///
 /// The files of a nested stack are run one by one from their own directory, so that relative paths,
 /// `.env` and override files work as usual. They share one project, named after the stack.
@@ -154,6 +194,7 @@ pub async fn run_compose_command(
 ///
 /// A failing file doesn't keep the others from being run. The error names all that failed.
 pub async fn run_stack_command(
+    engine_url: &str,
     stack_path: &Path,
     layout: &StackLayout,
     projects: &HashMap<PathBuf, String>,
@@ -174,7 +215,8 @@ pub async fn run_stack_command(
             StackLayout::Nested => nested_project_name(stack_path, &file),
         });
 
-        let error = match run_compose_command(dir, project.as_deref(), action.clone()).await {
+        let result = run_compose_command(engine_url, dir, project.as_deref(), action.clone()).await;
+        let error = match result {
             Ok(result) if result.success => continue,
             Ok(result) => result.error_summary(),
             Err(e) => format!("{e:#}"),
@@ -236,6 +278,35 @@ mod tests {
 
         std::fs::write(&file, "name: custom\nservices: {}").unwrap();
         assert_eq!(nested_project_name(&stack, &file), None);
+    }
+
+    #[test]
+    fn test_use_engine() {
+        for (url, host, tls) in [
+            (
+                "unix:///run/user/1000/podman/podman.sock",
+                "unix:///run/user/1000/podman/podman.sock",
+                Some(None),
+            ),
+            ("ssh://me@nas:2222", "ssh://me@nas:2222", Some(None)),
+            // Whether these use TLS is up to the environment, as in the app.
+            ("tcp://nas:2375", "tcp://nas:2375", None),
+            ("http://nas/docker", "tcp://nas:80/docker", None),
+            ("http://[::1]", "tcp://[::1]:80", None),
+            ("tcp://[::1]:2375", "tcp://[::1]:2375", None),
+            ("https://nas", "tcp://nas:443", Some(Some("1"))),
+        ] {
+            let mut cmd = Command::new("docker");
+            use_engine(&mut cmd, url);
+            let env: HashMap<_, _> = cmd
+                .as_std()
+                .get_envs()
+                .map(|(key, value)| (key.to_str().unwrap(), value.map(|v| v.to_str().unwrap())))
+                .collect();
+            assert_eq!(env["DOCKER_HOST"], Some(host));
+            assert_eq!(env["DOCKER_CONTEXT"], None);
+            assert_eq!(env.get("DOCKER_TLS_VERIFY").copied(), tls, "{url}");
+        }
     }
 
     #[test]

@@ -476,8 +476,55 @@ mod imp {
                 }
             }
 
+            // Docker Compose would leave them running, and they block the ports of the new ones.
+            let replaced = self.renamed_containers(&stack);
+            if !replaced.is_empty() {
+                let names: Vec<_> = replaced.iter().map(model::Container::name).collect();
+                let dialog = adw::AlertDialog::builder()
+                    .heading(gettext("Replace Containers?"))
+                    .body(gettext!(
+                        "Renamed services get new containers when the stack is started. These \
+                         containers with the old names will be removed: {}\n\nData in named volumes \
+                         and folders stays.",
+                        names.join(", ")
+                    ))
+                    .build();
+                dialog.add_responses(&[
+                    ("cancel", &gettext("_Cancel")),
+                    ("save", &gettext("_Remove and Save")),
+                ]);
+                dialog.set_default_response(Some("cancel"));
+                dialog.set_response_appearance("save", adw::ResponseAppearance::Destructive);
+
+                if "save" != dialog.choose_future(Some(&navigation_view)).await {
+                    return;
+                }
+            }
+
             match stack.save() {
                 Ok(()) => {
+                    for container in replaced {
+                        let name = container.name();
+                        container.remove(glib::clone!(
+                            #[weak]
+                            navigation_view,
+                            move |result| {
+                                if let Err(e) = result {
+                                    log::error!("Error removing container {name}: {e:#}");
+                                    if navigation_view.root().is_some() {
+                                        utils::show_error_toast(
+                                            &navigation_view,
+                                            &utils::escape(&gettext!(
+                                                "Error removing container “{}”",
+                                                name
+                                            )),
+                                            &utils::escape(&e.to_string()),
+                                        );
+                                    }
+                                }
+                            }
+                        ));
+                    }
                     utils::show_toast(
                         &navigation_view,
                         utils::escape(&gettext!(
@@ -491,6 +538,20 @@ mod imp {
                 }
                 Err(e) => self.show_error(&e),
             }
+        }
+
+        /// The containers that renamed services have under their old names.
+        fn renamed_containers(&self, stack: &model::Stack) -> Vec<model::Container> {
+            let renamed = stack
+                .read_plan_state(|plan| plan.change_summary().renamed)
+                .unwrap_or_default();
+            stack
+                .service_list()
+                .iter::<model::ComposeService>()
+                .map(Result::unwrap)
+                .filter(|service| renamed.iter().any(|(old, _)| *old == service.name()))
+                .filter_map(|service| service.live_container())
+                .collect()
         }
 
         fn show_error(&self, e: &anyhow::Error) {
