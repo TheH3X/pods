@@ -10,6 +10,7 @@ pub mod normalization;
 pub mod parent;
 pub mod plan;
 pub mod profiles;
+pub mod references;
 pub mod registry;
 pub mod syntax;
 pub mod traefik;

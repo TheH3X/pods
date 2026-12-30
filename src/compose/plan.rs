@@ -1,9 +1,13 @@
+use anyhow::Result;
+use anyhow::ensure;
 use indexmap::IndexMap;
 
+use super::deploy;
 use super::models::ComposeService;
 use super::models::DEFAULT_NETWORK;
 use super::models::Network;
 use super::models::Stack;
+use super::references;
 
 /// Represents an in-memory editing session for a stack.
 /// Tracks changes against the on-disk state.
@@ -13,6 +17,8 @@ pub struct PlanState {
     pub original: StackSnapshot,
     /// The working copy (reflects current edits)
     pub working: StackSnapshot,
+    /// The original names of renamed services, by their current ones.
+    renames: IndexMap<String, String>,
 }
 
 /// A snapshot of a stack's compose state at a point in time.
@@ -28,7 +34,6 @@ pub enum ServiceEdit {
     Add(String, ComposeService),
     Remove(String),
     Modify(String, ComposeService),
-    Rename(String, String),    // old_name, new_name
     Duplicate(String, String), // source_name, new_name
 }
 
@@ -60,6 +65,7 @@ impl PlanState {
         PlanState {
             original: snapshot.clone(),
             working: snapshot,
+            renames: IndexMap::new(),
         }
     }
 
@@ -71,15 +77,10 @@ impl PlanState {
             }
             ServiceEdit::Remove(name) => {
                 self.working.services.shift_remove(&name);
+                self.renames.shift_remove(&name);
             }
             ServiceEdit::Modify(name, service) => {
                 self.working.services.insert(name, service);
-            }
-            ServiceEdit::Rename(old_name, new_name) => {
-                if let Some(mut svc) = self.working.services.shift_remove(&old_name) {
-                    svc.name = new_name.clone();
-                    self.working.services.insert(new_name, svc);
-                }
             }
             ServiceEdit::Duplicate(source_name, new_name) => {
                 if let Some(svc) = self.working.services.get(&source_name) {
@@ -93,6 +94,117 @@ impl PlanState {
                 }
             }
         }
+    }
+
+    /// Makes sure that a new service can have the name.
+    pub fn check_new_name(&self, name: &str) -> Result<()> {
+        ensure!(!name.is_empty(), "The service needs a name");
+        ensure!(
+            deploy::is_valid_name(name),
+            "The name may only have letters, digits, “.”, “_” and “-”"
+        );
+        ensure!(
+            !self.working.services.contains_key(name),
+            "The stack already has a service “{name}”"
+        );
+        if let Some(current) = self.current_name(name) {
+            anyhow::bail!(
+                "“{name}” is the saved name of “{current}”. Save the stack before you use it again"
+            );
+        }
+        Ok(())
+    }
+
+    /// Give a service another name, also in the services that refer to it.
+    ///
+    /// It keeps its place and its file. Nothing is changed if the name can't be used.
+    pub fn rename(&mut self, old: &str, new: &str) -> Result<()> {
+        if old == new {
+            return Ok(());
+        }
+        let origin = self.origin(old).map(str::to_owned);
+        if origin.as_deref() != Some(new) {
+            self.check_new_name(new)?;
+            ensure!(
+                !self.original.services.contains_key(new),
+                "The service “{new}” was removed. Save the stack before you use its name again"
+            );
+        }
+
+        let file = self
+            .get_service(old)
+            .and_then(|service| service.compose_file.clone());
+        self.working.services = std::mem::take(&mut self.working.services)
+            .into_iter()
+            .map(|(name, mut service)| {
+                references::rename(&mut service, old, new, file.as_deref());
+                if name == old {
+                    service.name = new.to_owned();
+                    (new.to_owned(), service)
+                } else {
+                    (name, service)
+                }
+            })
+            .collect();
+
+        self.renames.shift_remove(old);
+        if let Some(origin) = origin.filter(|origin| origin != new) {
+            self.renames.insert(new.to_owned(), origin);
+        }
+        Ok(())
+    }
+
+    /// The name that a service of the working copy has on disk. Not set for a new one.
+    pub fn origin(&self, name: &str) -> Option<&str> {
+        self.renames
+            .get(name)
+            .or_else(|| self.original.services.get_key_value(name).map(|(k, _)| k))
+            .map(String::as_str)
+    }
+
+    /// The name that a service on disk has in the working copy. Not set for a removed one.
+    pub fn current_name<'a>(&'a self, origin: &'a str) -> Option<&'a str> {
+        self.renames
+            .iter()
+            .find(|(_, original)| *original == origin)
+            .map(|(name, _)| name.as_str())
+            .or_else(|| {
+                (self.original.services.contains_key(origin)
+                    && self.working.services.contains_key(origin))
+                .then_some(origin)
+            })
+    }
+
+    /// Whether Docker Compose starts `other` before `name`, directly or because of others.
+    pub fn waits_for(&self, name: &str, other: &str) -> bool {
+        let mut seen = vec![name];
+        let mut next = 0;
+        while let Some(name) = seen.get(next) {
+            let service = self.working.services.get(*name);
+            for dependency in service
+                .map(references::start_dependencies)
+                .unwrap_or_default()
+            {
+                if dependency == other {
+                    return true;
+                }
+                if !seen.contains(&dependency) {
+                    seen.push(dependency);
+                }
+            }
+            next += 1;
+        }
+        false
+    }
+
+    /// The other services that have the name of a service in their settings.
+    pub fn mentions(&self, name: &str, except: &str) -> Vec<&str> {
+        self.working
+            .services
+            .iter()
+            .filter(|(other, service)| *other != except && references::mentions(service, name))
+            .map(|(other, _)| other.as_str())
+            .collect()
     }
 
     /// Add a network to the working copy.
@@ -178,6 +290,7 @@ impl PlanState {
             self.original.services.get(name),
             self.working.services.get(name),
         ) {
+            _ if self.renames.contains_key(name) => true,
             (Some(orig), Some(work)) => {
                 // Compare serialized forms for deep equality
                 let orig_yaml = serde_yaml::to_string(orig).unwrap_or_default();
@@ -198,7 +311,8 @@ impl PlanState {
 
         // Find added and modified services
         for (name, work_svc) in &self.working.services {
-            match self.original.services.get(name) {
+            let origin = self.origin(name);
+            match origin.and_then(|origin| self.original.services.get(origin)) {
                 Some(orig_svc) => {
                     let orig_yaml = serde_yaml::to_string(orig_svc).unwrap_or_default();
                     let work_yaml = serde_yaml::to_string(work_svc).unwrap_or_default();
@@ -214,7 +328,7 @@ impl PlanState {
 
         // Find removed services
         for name in self.original.services.keys() {
-            if !self.working.services.contains_key(name) {
+            if self.current_name(name).is_none() {
                 removed.push(name.clone());
             }
         }
@@ -228,28 +342,24 @@ impl PlanState {
             added,
             removed,
             modified,
-            renamed: Vec::new(), // Renames are tracked as remove+add
+            renamed: self
+                .renames
+                .iter()
+                .map(|(new, old)| (old.clone(), new.clone()))
+                .collect(),
             networks_changed,
         }
     }
 
     /// The services that can't run without the given one.
     pub fn dependents(&self, name: &str) -> Vec<&str> {
-        let network_mode = format!("service:{name}");
+        let file = self
+            .get_service(name)
+            .and_then(|service| service.compose_file.as_deref());
         self.working
             .services
             .iter()
-            .filter(|(other, service)| {
-                *other != name
-                    && (service
-                        .depends_on
-                        .iter()
-                        .any(|dependency| dependency == name)
-                        || service
-                            .extras
-                            .get("network_mode")
-                            .is_some_and(|mode| *mode == network_mode.as_str()))
-            })
+            .filter(|(other, service)| *other != name && references::refers_to(service, name, file))
             .map(|(other, _)| other.as_str())
             .collect()
     }
@@ -257,14 +367,16 @@ impl PlanState {
     /// Reset working copy to original state (discard all edits).
     pub fn reset(&mut self) {
         self.working = self.original.clone();
+        self.renames.clear();
     }
 
     /// Commit working state as new original (after successful deploy).
     pub fn commit(&mut self) {
         self.original = self.working.clone();
+        self.renames.clear();
     }
 
-    /// The file that a service was read from.
+    /// The file that a service was read from, by its name there.
     pub fn source(&self, name: &str) -> Option<&std::path::PathBuf> {
         self.original.services.get(name)?.compose_file.as_ref()
     }
@@ -352,13 +464,73 @@ mod tests {
     fn test_rename_service() {
         let stack = make_stack_with_services(&["web"]);
         let mut plan = PlanState::from_stack(&stack);
-        plan.apply_edit(ServiceEdit::Rename(
-            "web".to_string(),
-            "frontend".to_string(),
-        ));
+        plan.rename("web", "frontend").unwrap();
         assert!(!plan.working.services.contains_key("web"));
-        assert!(plan.working.services.contains_key("frontend"));
-        assert!(plan.is_dirty());
+        assert_eq!(plan.get_service("frontend").unwrap().name, "frontend");
+        assert!(plan.is_dirty() && plan.is_service_dirty("frontend"));
+
+        let summary = plan.change_summary();
+        assert_eq!(summary.renamed, [("web".to_owned(), "frontend".to_owned())]);
+        assert!(summary.added.is_empty() && summary.removed.is_empty());
+        assert!(summary.modified.is_empty());
+
+        // Back to where it started.
+        plan.rename("frontend", "www").unwrap();
+        plan.rename("www", "web").unwrap();
+        assert!(!plan.is_dirty());
+
+        plan.rename("web", "www").unwrap();
+        plan.apply_edit(ServiceEdit::Remove("www".to_owned()));
+        let summary = plan.change_summary();
+        assert_eq!(summary.removed, ["web"]);
+        assert!(summary.renamed.is_empty());
+    }
+
+    #[test]
+    fn test_rename_keeps_place_and_references() {
+        let mut plan = PlanState::from_stack(&make_stack_with_services(&["db", "web"]));
+        let web = plan.get_service_mut("web").unwrap();
+        web.depends_on = crate::compose::syntax::Names::List(vec!["db".to_owned()]);
+        web.add_env("DB", "sql://db:1");
+        plan.rename("db", "pg").unwrap();
+
+        let names: Vec<_> = plan.working.services.keys().collect();
+        assert_eq!(names, ["pg", "web"]);
+        assert_eq!(plan.dependents("pg"), ["web"]);
+        assert_eq!(plan.mentions("db", "pg"), ["web"]);
+        assert_eq!(plan.change_summary().modified, ["web"]);
+    }
+
+    #[test]
+    fn test_names_that_are_taken() {
+        let mut plan = PlanState::from_stack(&make_stack_with_services(&["a", "b", "c"]));
+        plan.apply_edit(ServiceEdit::Remove("c".to_owned()));
+        plan.rename("a", "x").unwrap();
+
+        for name in ["", "x", "a b", ".a", "a", "c"] {
+            assert!(plan.rename("b", name).is_err(), "{name}");
+        }
+        assert!(plan.get_service("b").is_some());
+        // The removed one can be added again, but the file still has the renamed one.
+        assert!(plan.check_new_name("c").is_ok());
+        assert!(plan.check_new_name("a").is_err());
+    }
+
+    #[test]
+    fn test_waits_for() {
+        let mut plan = PlanState::from_stack(&make_stack_with_services(&["a", "b", "c", "d"]));
+        let list = |name: &str| crate::compose::syntax::Names::List(vec![name.to_owned()]);
+        plan.get_service_mut("a").unwrap().depends_on = list("b");
+        let b = plan.get_service_mut("b").unwrap();
+        b.extras
+            .insert("network_mode".to_owned(), "service:c".into());
+        // A loop must not hang.
+        plan.get_service_mut("c").unwrap().depends_on = list("a");
+
+        assert!(plan.waits_for("a", "c"));
+        assert!(plan.waits_for("c", "b"));
+        assert!(!plan.waits_for("a", "d"));
+        assert!(!plan.waits_for("d", "a"));
     }
 
     #[test]
