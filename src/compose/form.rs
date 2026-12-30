@@ -4,9 +4,11 @@ use anyhow::Result;
 use anyhow::ensure;
 use indexmap::IndexMap;
 use serde_json::Value;
+use serde_json::json;
 
 use super::models::ComposeService;
 use super::syntax::Entry;
+use super::syntax::Names;
 use super::traefik;
 use super::traefik::Route;
 use super::traefik::Routing;
@@ -26,6 +28,8 @@ pub struct ServiceForm {
     /// All labels that aren't part of the route.
     pub labels: Vec<(String, String)>,
     pub networks: Vec<String>,
+    /// The services that are started first.
+    pub depends_on: Vec<String>,
     /// How Traefik reaches the service.
     pub route: Option<Route>,
 }
@@ -45,6 +49,7 @@ impl From<&ComposeService> for ServiceForm {
                 .collect(),
             labels: traefik::other_labels(&service.labels).into_iter().collect(),
             networks: service.joined_networks(),
+            depends_on: service.depends_on.iter().cloned().collect(),
             route: Routing::parse(&service.labels).route().cloned(),
         }
     }
@@ -95,6 +100,7 @@ impl ServiceForm {
             volumes: entries(&self.volumes, &service.volumes),
             environment,
             labels,
+            depends_on: depends_on(&self.depends_on, &service.depends_on),
             ..service.clone()
         };
         result.set_joined_networks(&self.networks);
@@ -163,6 +169,22 @@ fn entries(specs: &[String], original: &[Entry]) -> Vec<Entry> {
             },
         )
         .collect()
+}
+
+fn depends_on(names: &[String], original: &Names) -> Names {
+    match original.with_names(names) {
+        // Other than for networks, the options aren't optional.
+        Names::Map(names) => Names::Map(
+            names
+                .into_iter()
+                .map(|(name, options)| match options {
+                    Value::Null => (name, json!({ "condition": "service_started" })),
+                    options => (name, options),
+                })
+                .collect(),
+        ),
+        names => names,
+    }
 }
 
 fn unique<'a>(kind: &str, pairs: &'a [(String, String)]) -> Result<IndexMap<&'a str, &'a str>> {
@@ -259,6 +281,30 @@ services:
         expected.add_label("traefik.http.routers.own.rule", "Host(`c.d`)");
         expected.add_label("traefik.enable", "true");
         assert_eq!(yaml(&result), yaml(&expected));
+    }
+
+    #[test]
+    fn test_depends_on() {
+        let healthy = json!({ "condition": "service_healthy" });
+        let started = json!({ "condition": "service_started" });
+        let names = |names: &[&str]| -> Vec<String> { names.iter().map(|n| (*n).into()).collect() };
+        for (original, expected) in [
+            (
+                Names::List(names(&["a", "b"])),
+                Names::List(names(&["b", "c"])),
+            ),
+            (
+                Names::Map([("a".into(), started.clone()), ("b".into(), healthy.clone())].into()),
+                Names::Map([("b".into(), healthy), ("c".into(), started)].into()),
+            ),
+        ] {
+            let mut service = service();
+            service.depends_on = original;
+            let mut form = ServiceForm::from(&service);
+            assert_eq!(form.depends_on, ["a", "b"]);
+            form.depends_on = names(&["c", "b"]);
+            assert_eq!(form.apply(&service).unwrap().depends_on, expected);
+        }
     }
 
     #[test]

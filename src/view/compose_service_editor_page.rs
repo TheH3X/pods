@@ -11,7 +11,6 @@ use gtk::gio;
 use gtk::glib;
 use gtk::glib::Properties;
 
-use crate::compose::deploy;
 use crate::compose::form::ServiceForm;
 use crate::compose::models::ComposeService;
 use crate::compose::models::DEFAULT_NETWORK;
@@ -19,6 +18,7 @@ use crate::compose::models::StackLayout;
 use crate::compose::plan::PlanState;
 use crate::compose::plan::ServiceEdit;
 use crate::compose::syntax::Entry;
+use crate::compose::syntax::Names;
 use crate::compose::traefik::Route;
 use crate::compose::traefik::Routing;
 use crate::model;
@@ -65,7 +65,6 @@ mod imp {
                             <child>
                               <object class="AdwEntryRow" id="name_entry">
                                 <property name="title">Name</property>
-                                <property name="visible">false</property>
                               </object>
                             </child>
                             <child>
@@ -157,6 +156,14 @@ mod imp {
                           <object class="AdwPreferencesGroup" id="networks_group">
                             <property name="title">Networks</property>
                             <property name="description">Services that share a network can reach each other by name</property>
+                          </object>
+                        </child>
+
+                        <!-- Dependencies section -->
+                        <child>
+                          <object class="AdwPreferencesGroup" id="dependencies_group">
+                            <property name="title">Dependencies</property>
+                            <property name="description">Services that are started before this one</property>
                           </object>
                         </child>
 
@@ -284,6 +291,8 @@ mod imp {
         #[template_child]
         pub(super) networks_group: gtk::TemplateChild<adw::PreferencesGroup>,
         #[template_child]
+        pub(super) dependencies_group: gtk::TemplateChild<adw::PreferencesGroup>,
+        #[template_child]
         pub(super) route_row: gtk::TemplateChild<adw::ExpanderRow>,
         #[template_child]
         pub(super) route_host_entry: gtk::TemplateChild<adw::EntryRow>,
@@ -310,6 +319,8 @@ mod imp {
         pub(super) labels: OnceCell<gio::ListStore>,
         /// The switches for the networks, by name.
         pub(super) network_rows: RefCell<Vec<(String, adw::SwitchRow)>>,
+        /// The switches for the services that this one depends on, by name.
+        pub(super) dependency_rows: RefCell<Vec<(String, adw::SwitchRow)>>,
         /// The choices for the network of Traefik, by their name in Docker.
         pub(super) route_networks: RefCell<Vec<Option<String>>>,
     }
@@ -402,11 +413,13 @@ mod imp {
 
         fn show_service(&self) {
             match self.obj().service_name() {
-                Some(name) => self.obj().set_title(&name),
+                Some(name) => {
+                    self.obj().set_title(&name);
+                    self.name_entry.set_text(&name);
+                }
                 None => {
                     self.obj().set_title(&gettext("Add Service"));
                     self.save_button.set_label(&gettext("Add"));
-                    self.name_entry.set_visible(true);
                 }
             }
 
@@ -465,13 +478,13 @@ mod imp {
             }
 
             self.show_networks(&service);
+            self.show_dependencies(&service);
             self.show_route(&service, form.route.as_ref());
 
             let others = [
                 ("build", service.build.is_some()),
                 ("command", service.command.is_some()),
                 ("entrypoint", service.entrypoint.is_some()),
-                ("depends_on", !service.depends_on.is_empty()),
             ];
             others
                 .into_iter()
@@ -537,12 +550,67 @@ mod imp {
         }
 
         fn networks(&self) -> Vec<String> {
-            self.network_rows
-                .borrow()
-                .iter()
-                .filter(|(_, row)| row.is_active())
-                .map(|(name, _)| name.clone())
-                .collect()
+            active_names(&self.network_rows)
+        }
+
+        fn show_dependencies(&self, service: &ComposeService) {
+            let own_name = self.obj().service_name().unwrap_or_default();
+            let is_project = self.is_project();
+            let dependencies: Vec<_> = service.depends_on.iter().cloned().collect();
+
+            // The names, and whether they wait for this service.
+            let mut others = self
+                .read_plan(|plan| {
+                    plan.working
+                        .services
+                        .iter()
+                        .filter(|(name, _)| **name != own_name)
+                        // Docker Compose runs the files of a nested stack one by one.
+                        .filter(|(_, other)| {
+                            is_project
+                                || (other.compose_file.is_some()
+                                    && other.compose_file == service.compose_file)
+                        })
+                        .map(|(name, _)| (name.clone(), plan.waits_for(name, &own_name)))
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default();
+            // The definition may be missing.
+            let known = others.len();
+            for name in &dependencies {
+                if !others.iter().any(|(other, _)| other == name) {
+                    others.push((name.clone(), false));
+                }
+            }
+            self.dependencies_group.set_visible(!others.is_empty());
+
+            for (i, (name, is_waiting)) in others.into_iter().enumerate() {
+                let is_active = dependencies.contains(&name);
+                let condition = match &service.depends_on {
+                    Names::Map(options) => options
+                        .get(&name)
+                        .and_then(|options| options.get("condition"))
+                        .and_then(|condition| condition.as_str()),
+                    Names::List(_) => None,
+                };
+                let subtitle = match condition {
+                    _ if i >= known => gettext("Not found in the compose file"),
+                    _ if is_waiting => gettext("Is started after this service"),
+                    Some("service_healthy") => gettext("Has to be healthy"),
+                    Some("service_completed_successfully") => gettext("Has to be finished"),
+                    _ => String::new(),
+                };
+                let row = adw::SwitchRow::builder()
+                    .use_markup(false)
+                    .title(&name)
+                    .subtitle(subtitle)
+                    .active(is_active)
+                    // Docker Compose refuses services that wait for each other.
+                    .sensitive(is_active || !is_waiting)
+                    .build();
+                self.dependencies_group.add(&row);
+                self.dependency_rows.borrow_mut().push((name, row));
+            }
         }
 
         fn join_network(&self, name: &str) {
@@ -639,10 +707,7 @@ mod imp {
         }
 
         fn suggest_route(&self) {
-            let name = self
-                .obj()
-                .service_name()
-                .unwrap_or_else(|| self.name_entry.text().trim().to_owned());
+            let name = self.name_entry.text().trim().to_owned();
             let ports = specs(&self.ports_list_box, view::ComposePortRow::to_spec);
             let is_project = self.is_project();
             if let Some(route) =
@@ -733,16 +798,17 @@ mod imp {
                 environment: pairs(&self.environment),
                 labels: pairs(&self.labels),
                 networks: self.networks(),
+                depends_on: active_names(&self.dependency_rows),
                 route: self.route(),
             }
         }
 
         fn on_save(&self) {
             match self.apply() {
-                Ok(connected) => {
+                Ok(applied) => {
                     let navigation_view = utils::navigation_view(&*self.obj());
                     navigation_view.pop();
-                    if let Some((traefik, network)) = connected {
+                    if let Some((traefik, network)) = applied.connected {
                         utils::show_toast(
                             &navigation_view,
                             utils::escape(&gettext!(
@@ -752,36 +818,38 @@ mod imp {
                             )),
                         );
                     }
+                    if !applied.mentions.is_empty() {
+                        let dialog = adw::AlertDialog::builder()
+                            .heading(gettext("Check Other Services"))
+                            .body(gettext!(
+                                "The old name “{}” is still in the environment, command or health \
+                                 check of: {}\n\nWhere it is used as the host name, change it \
+                                 to “{}”.",
+                                applied.old_name,
+                                applied.mentions.join(", "),
+                                applied.name
+                            ))
+                            .build();
+                        dialog.add_response("close", &gettext("_Close"));
+                        dialog.present(Some(&navigation_view));
+                    }
                 }
                 Err(e) => utils::show_toast(&*self.obj(), utils::escape(&format!("{e:#}"))),
             }
         }
 
         /// Take over what was entered into the plan of the stack.
-        ///
-        /// Returns the service of Traefik and the network if it had to be connected to it.
-        fn apply(&self) -> Result<Option<(String, String)>> {
+        fn apply(&self) -> Result<Applied> {
             let stack = self.obj().stack().context("The stack is gone")?;
             let mut service = self.service().context("The service is gone")?;
 
-            let name = match self.obj().service_name() {
-                Some(name) => name,
-                None => {
-                    let name = self.name_entry.text().trim().to_owned();
-                    ensure!(!name.is_empty(), "The service needs a name");
-                    ensure!(
-                        deploy::is_valid_name(&name),
-                        "The name may only have letters, digits, “.”, “_” and “-”"
-                    );
-                    ensure!(
-                        stack.read_plan_state(|plan| plan.get_service(&name).is_none())
-                            == Some(true),
-                        "The stack already has a service “{name}”"
-                    );
-                    service.name = name.clone();
-                    name
-                }
-            };
+            let name = self.name_entry.text().trim().to_owned();
+            let old_name = self.obj().service_name();
+            if old_name.is_none() {
+                self.read_plan(|plan| plan.check_new_name(&name))
+                    .context("The stack can't be edited")??;
+            }
+            service.name = name.clone();
 
             let form = self.form();
             let network = self.route_network();
@@ -792,17 +860,44 @@ mod imp {
                 );
             }
             let service = form.apply(&service)?;
-            let edit = match self.obj().service_name() {
-                Some(_) => ServiceEdit::Modify(name, service),
-                None => ServiceEdit::Add(name, service),
-            };
-            let connected = stack.with_plan_state(|plan| {
-                plan.apply_edit(edit);
-                let network = network?;
-                Some((plan.connect_traefik(&network)?, network))
-            });
-            Ok(connected.flatten())
+            stack
+                .with_plan_state(|plan| {
+                    let mut mentions = Vec::new();
+                    match &old_name {
+                        Some(old_name) => {
+                            plan.rename(old_name, &name)?;
+                            if *old_name != name {
+                                mentions = plan
+                                    .mentions(old_name, &name)
+                                    .into_iter()
+                                    .map(str::to_owned)
+                                    .collect();
+                            }
+                            plan.apply_edit(ServiceEdit::Modify(name.clone(), service));
+                        }
+                        None => plan.apply_edit(ServiceEdit::Add(name.clone(), service)),
+                    }
+                    let connected = network
+                        .and_then(|network| Some((plan.connect_traefik(&network)?, network)));
+                    Ok(Applied {
+                        old_name: old_name.unwrap_or_default(),
+                        name,
+                        mentions,
+                        connected,
+                    })
+                })
+                .context("The stack can't be edited")?
         }
+    }
+
+    /// What else there is to know about a change.
+    struct Applied {
+        old_name: String,
+        name: String,
+        /// Other services that still have the old name in their settings.
+        mentions: Vec<String>,
+        /// The service of Traefik and the network if it had to be connected to it.
+        connected: Option<(String, String)>,
     }
 
     fn add_row(list_box: &gtk::ListBox, row: &gtk::Widget, remove_button: &gtk::Button) {
@@ -823,6 +918,15 @@ mod imp {
 
     fn update_visibility(list_box: &gtk::ListBox) {
         list_box.set_visible(list_box.first_child().is_some());
+    }
+
+    /// The names of the switches that are on.
+    fn active_names(rows: &RefCell<Vec<(String, adw::SwitchRow)>>) -> Vec<String> {
+        rows.borrow()
+            .iter()
+            .filter(|(_, row)| row.is_active())
+            .map(|(name, _)| name.clone())
+            .collect()
     }
 
     /// What was entered into the rows, without the empty ones.
