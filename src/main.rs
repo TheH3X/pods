@@ -258,6 +258,7 @@ fn init() {
     view::RepoTagSimpleRow::static_type();
     view::ScalableTextViewPage::static_type();
     view::SearchPanel::static_type();
+    view::StackCreationPage::static_type();
     view::StackDetailsPage::static_type();
     view::StackEditorPage::static_type();
     view::StackRow::static_type();

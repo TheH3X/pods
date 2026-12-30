@@ -1,4 +1,4 @@
-//! Creates the parent compose file of a stack with one folder per service.
+//! Creates stacks with one folder per service, and the parent compose file of existing ones.
 
 use std::collections::BTreeMap;
 use std::collections::HashMap;
@@ -15,11 +15,71 @@ use serde_json::Value;
 use super::backup;
 use super::cli;
 use super::deploy::Change;
+use super::deploy::is_valid_name;
 use super::deploy::write_files;
 use super::discovery;
 use super::models::StackLayout;
 use super::yaml_edit;
 use super::yaml_io;
+
+/// Creates a stack without services in a new folder, and returns the path of that.
+///
+/// Its parent file is ready for the services, which get a folder of their own when they are added.
+pub fn create_stack(root_path: &Path, name: &str) -> Result<PathBuf> {
+    ensure!(!name.is_empty(), "The stack needs a name");
+    ensure!(
+        is_valid_name(name),
+        "The name may only have letters, digits, “.”, “_” and “-”"
+    );
+    let stack_path = root_path.join(name);
+    let project = cli::project_name(&stack_path).context("The name needs a letter or a digit")?;
+    ensure!(
+        !stack_path.exists(),
+        "The folder “{name}” already exists in {}",
+        root_path.display()
+    );
+    if let Some(other) = find_project(root_path, &project) {
+        anyhow::bail!("The stack “{other}” already uses the Docker project “{project}”");
+    }
+
+    fs::create_dir_all(root_path)
+        .and_then(|()| fs::create_dir(&stack_path))
+        .with_context(|| format!("Failed to create {}", stack_path.display()))?;
+    let file = stack_path.join("compose.yml");
+    if let Err(e) = fs::write(&file, parent_content(project, Vec::new())) {
+        // Without the file, the folder would only be in the way of another attempt.
+        let _ = fs::remove_file(&file);
+        let _ = fs::remove_dir(&stack_path);
+        return Err(e).with_context(|| format!("Failed to write {}", file.display()));
+    }
+    Ok(stack_path)
+}
+
+/// The folder of a stack that runs as the Docker project.
+///
+/// Docker Compose would take the containers of one stack for those of the other.
+fn find_project(root_path: &Path, project: &str) -> Option<String> {
+    fs::read_dir(root_path).ok()?.flatten().find_map(|entry| {
+        let path = entry.path();
+        let files = discovery::list_compose_files(&path, &discovery::detect_layout(&path));
+        let is_used = files.iter().any(|file| {
+            let name = fs::read_to_string(file)
+                .ok()
+                .and_then(|text| yaml_io::parse_compose_string(&text).ok())
+                .and_then(|compose| Some(compose.extras.get("name")?.as_str()?.to_owned()))
+                .or_else(|| cli::project_name(&path));
+            name.as_deref() == Some(project)
+        });
+        is_used.then(|| entry.file_name().to_string_lossy().into_owned())
+    })
+}
+
+fn parent_content(project: String, includes: Vec<serde_yaml::Value>) -> String {
+    let mut parent = serde_yaml::Mapping::new();
+    parent.insert("name".into(), project.into());
+    parent.insert("include".into(), serde_yaml::Value::Sequence(includes));
+    yaml_edit::render(&parent.into())
+}
 
 /// Creates a compose file that includes those of all service folders, and returns its path.
 ///
@@ -105,14 +165,11 @@ pub fn create_parent_file(
         }
     }
 
-    let mut parent = serde_yaml::Mapping::new();
-    parent.insert("name".into(), name.into());
-    parent.insert("include".into(), serde_yaml::Value::Sequence(includes));
     let parent_file = stack_path.join("compose.yml");
     changes.insert(
         parent_file.clone(),
         Change {
-            content: Some(yaml_edit::render(&parent.into())),
+            content: Some(parent_content(name, includes)),
             is_new: true,
         },
     );
@@ -212,6 +269,76 @@ mod tests {
         assert_eq!(stack.services.len(), 2);
 
         assert!(create_parent_file(tmp.path(), &projects).is_err());
+    }
+
+    #[test]
+    fn test_create_stack() {
+        use crate::compose::deploy;
+        use crate::compose::models::ComposeService;
+        use crate::compose::plan::PlanState;
+        use crate::compose::plan::ServiceEdit;
+
+        let tmp = tempfile::TempDir::new().unwrap();
+        // The folder for the stacks may not exist yet.
+        let root = tmp.path().join("docker-stacks");
+        let path = create_stack(&root, "My.Stack").unwrap();
+        let parent = || fs::read_to_string(path.join("compose.yml")).unwrap();
+        assert_eq!(parent(), "name: mystack\ninclude: []\n");
+
+        // Services can be added and removed, down to the last one.
+        let edit = |edits: Vec<ServiceEdit>| {
+            let stack = discovery::scan_stack(&path).unwrap();
+            assert_eq!(stack.layout, StackLayout::Modular);
+            assert_eq!(stack.error, None);
+            let mut plan = PlanState::from_stack(&stack);
+            edits.into_iter().for_each(|edit| plan.apply_edit(edit));
+            let options = deploy::DeployOptions::default();
+            deploy::write_to_disk(&path, &stack.layout, &plan, &options).unwrap();
+        };
+        let add = |name: &str| ServiceEdit::Add(name.to_owned(), ComposeService::new(name, "x"));
+        let remove = |name: &str| ServiceEdit::Remove(name.to_owned());
+
+        edit(vec![add("web"), add("db")]);
+        assert_eq!(
+            parent(),
+            "name: mystack\ninclude:\n  - web/compose.yml\n  - db/compose.yml\n"
+        );
+        let web = fs::read_to_string(path.join("web/compose.yml")).unwrap();
+        assert!(
+            web.starts_with("name: mystack\nservices:\n  web:\n"),
+            "{web}"
+        );
+
+        edit(vec![remove("web"), remove("db")]);
+        assert_eq!(parent(), "name: mystack\ninclude: []\n");
+        // The folders of the removed ones stay, so their names are still taken.
+        edit(vec![add("cache")]);
+        assert_eq!(parent(), "name: mystack\ninclude:\n  - cache/compose.yml\n");
+    }
+
+    #[test]
+    fn test_create_stack_refuses_names() {
+        let tmp = stack(&[
+            ("web/compose.yml", "services: {}"),
+            ("other/compose.yml", "name: blog\nservices: {}"),
+            ("nested/a/compose.yml", "services: {}"),
+            ("data/file", ""),
+        ]);
+        for (name, error) in [
+            ("", "needs a name"),
+            ("a/b", "may only have"),
+            ("..", "may only have"),
+            ("_", "needs a letter"),
+            ("data", "already exists"),
+            ("Web", "“web” already uses"),
+            ("blog", "“other” already uses"),
+            ("NESTED", "“nested” already uses"),
+        ] {
+            let e = create_stack(tmp.path(), name).unwrap_err().to_string();
+            assert!(e.contains(error), "{name}: {e}");
+        }
+        assert_eq!(fs::read_dir(tmp.path()).unwrap().count(), 4);
+        create_stack(tmp.path(), "new").unwrap();
     }
 
     #[test]

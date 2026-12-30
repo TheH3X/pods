@@ -1,3 +1,4 @@
+use std::cell::Cell;
 use std::path::Path;
 
 use adw::prelude::*;
@@ -233,6 +234,8 @@ mod imp {
         pub(super) create_parent_button: gtk::TemplateChild<gtk::Button>,
         #[template_child]
         pub(super) edit_button: gtk::TemplateChild<gtk::Button>,
+        /// Whether a compose command is running.
+        pub(super) is_busy: Cell<bool>,
         #[property(get, set = Self::set_stack, nullable)]
         pub(super) stack: glib::WeakRef<crate::model::Stack>,
     }
@@ -347,7 +350,7 @@ mod imp {
             // Outlives this page, which may be closed before the command has finished.
             let navigation_view = utils::navigation_view(&*self.obj());
 
-            self.set_actions_sensitive(false);
+            self.set_is_busy(true);
             let page = self.obj().downgrade();
 
             rt::Promise::new(async move {
@@ -360,7 +363,7 @@ mod imp {
                 navigation_view,
                 move |result| {
                     if let Some(page) = page.upgrade() {
-                        page.imp().set_actions_sensitive(true);
+                        page.imp().set_is_busy(false);
                     }
 
                     if let Err(ref e) = result {
@@ -438,11 +441,25 @@ mod imp {
             );
         }
 
-        fn set_actions_sensitive(&self, sensitive: bool) {
-            self.compose_up_button.set_sensitive(sensitive);
-            self.compose_down_button.set_sensitive(sensitive);
-            self.compose_pull_button.set_sensitive(sensitive);
-            self.create_parent_button.set_sensitive(sensitive);
+        fn set_is_busy(&self, is_busy: bool) {
+            self.is_busy.set(is_busy);
+            self.update_actions();
+        }
+
+        fn update_actions(&self) {
+            // Docker Compose fails if there are no services.
+            let has_services = self
+                .obj()
+                .stack()
+                .is_some_and(|stack| stack.error().is_some() || stack.service_count() > 0);
+            for button in [
+                &self.compose_up_button,
+                &self.compose_down_button,
+                &self.compose_pull_button,
+            ] {
+                button.set_sensitive(has_services && !self.is_busy.get());
+            }
+            self.create_parent_button.set_sensitive(!self.is_busy.get());
         }
 
         fn set_stack(&self, value: Option<&crate::model::Stack>) {
@@ -465,7 +482,10 @@ mod imp {
                 stack.connect_layout_type_notify(glib::clone!(
                     #[weak(rename_to = page)]
                     self,
-                    move |stack| page.update_create_parent_button(stack)
+                    move |stack| {
+                        page.update_create_parent_button(stack);
+                        page.update_actions();
+                    }
                 ));
 
                 // Show root path
@@ -513,6 +533,7 @@ mod imp {
             }
 
             self.stack.set(value);
+            self.update_actions();
         }
     }
 }

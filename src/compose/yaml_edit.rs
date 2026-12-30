@@ -151,6 +151,14 @@ impl Node {
         )
     }
 
+    fn is_empty(&self) -> bool {
+        match &self.kind {
+            Kind::Sequence { items, .. } => items.is_empty(),
+            Kind::Mapping { entries, .. } => entries.is_empty(),
+            _ => false,
+        }
+    }
+
     fn is_block(&self) -> bool {
         matches!(
             self.kind,
@@ -443,9 +451,11 @@ impl Editor<'_> {
     /// Replaces the value of a mapping entry.
     fn replace_value(&mut self, key: &Node, node: &Node, value: &Value) -> Result<()> {
         let is_collection = block_lines(value, 0).is_some();
+        // There is only one way to write an empty collection, so it doesn't tell the style.
+        let is_flow = node.is_flow() && !(node.is_empty() && is_collection);
 
-        if node.is_flow() || (matches!(node.kind, Kind::Scalar) && !is_collection) {
-            let text = if node.is_flow() {
+        if is_flow || (matches!(node.kind, Kind::Scalar) && !is_collection) {
+            let text = if is_flow {
                 flow(value)?
             } else if self.text[node.range.clone()].starts_with('"') {
                 quoted(value)
