@@ -51,7 +51,7 @@ CI also checks that commit messages follow Conventional Commits, and runs `typos
 Layers, bottom to top:
 
 - **`src/engine/`** wraps the two runtime APIs, Docker (`bollard`) and Podman (`podman-api`). `Engine` and the types in `engine/api/` are enums with a `Docker` and a `Podman` variant, `dto/` normalises responses and `opts/` converts requests. A new runtime operation needs both arms. Features only one engine has are gated through `Capabilities`; for example `Client::pod_list` is `None` on Docker.
-- **`src/compose/`** is plain Rust with no GTK types: discovery, YAML reading and editing, the edit buffer, saving, backups, Traefik labels and the `docker compose` CLI bridge. Runtime operations go through `engine`; stack-level operations shell out through `compose/cli.rs`.
+- **`src/compose/`** is plain Rust with no GTK types: discovery, YAML reading and editing, the edit buffer, saving, backups, Traefik labels and the `docker compose` CLI bridge. Runtime operations go through `engine`; stack-level operations shell out through `compose/cli.rs`, which sets `DOCKER_HOST` to the URL of the stack's connection (`Stack::engine_url`). Never run `docker` without it: it would act on the default engine, not the one shown.
 - **`src/model/`** holds GObjects with properties and `gio::ListModel` lists. `Client` is the root for one connection: it owns every list, links containers to images, pods and volumes through list signals, applies engine events, and resyncs every 15 seconds.
 - **`src/view/`** (pages, panels, rows) and **`src/widget/`** (generic widgets) bind to the models.
 
@@ -84,6 +84,8 @@ Edits go through the `PlanState` held by `model::Stack` (`with_plan_state`; orig
 
 Compose allows several notations for many keys (list or map, short or long). `compose/syntax.rs` models them and keeps the one that was read; `compose/form.rs` converts a service to and from the text in the editor.
 
+Rename services with `PlanState::rename`, not by removing and adding. It keeps the service's file and place and updates the references in other services (`compose/references.rs`, which lists every key that can name a service). After a rename, a service's name differs from the one on disk, so look up the original with `PlanState::origin`; `PlanState::source` expects the name on disk.
+
 A service that names any network leaves Compose's `default` one, so use `ComposeService::joined_networks` / `set_joined_networks` instead of editing `networks` directly.
 
 ### Adding UI
@@ -100,6 +102,5 @@ Remove entries here as they are fixed.
 
 - `cargo clippy -- -D warnings` and the nightly format check fail on existing code (unused imports, dead code, collapsible `if`s, grouped imports). Check that a change adds nothing new instead of expecting a clean run.
 - `profiles`, `normalization`, `registry` and `image_meta` in `src/compose/` are not used by the app.
-- `docker compose` always runs against the default Docker context, even if the app is connected to another engine.
 - In the Flatpak, Start, Stop and Pull cannot work because the sandbox has no `docker` command. The manifest also runs `pods` although the binary is `stacks`.
 - CI and meson have upstream leftovers: `.typos.toml` and `hooks/pre-commit.hook` are referenced but missing, and the release job reads a metainfo file under the old app id.
