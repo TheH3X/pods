@@ -8,7 +8,7 @@ Stacks is a GTK4/libadwaita desktop app, written in Rust, for managing Docker Co
 
 Keep upstream merges cheap. Put fork code in `src/compose/`, `src/model/{stack*,compose_*,docker_network*}.rs` and `src/view/{stack*,compose_*,network_*,plan_review_page}.rs`, and keep edits to upstream files small. The expected conflict points are `src/view/client_view.{rs,blp}`, `src/model/client.rs`, `src/application.rs`, `Cargo.toml` and the meson/data files.
 
-`implementation_plan.md` holds the design decisions and the roadmap. It describes intent, not the current state: many files and behaviours it lists do not exist.
+`implementation_plan.md` holds the design decisions and the roadmap. It describes intent, not the current state: some of what it lists does not exist, and the decision below to use Compose `include` came later.
 
 ## Commands
 
@@ -27,6 +27,7 @@ cargo build
 cargo test                                # unit tests live inside the binary crate
 cargo test compose::                      # one module
 cargo test test_scan_mixed_stack          # one test
+xvfb-run -a cargo test                    # without a display
 cargo clippy -- -D warnings               # what `meson test -C build` runs
 cargo +nightly fmt --all                  # .rustfmt.toml uses nightly-only options
 blueprint-compiler format src/            # add -f to apply; CI uses v0.20.0
@@ -39,6 +40,8 @@ meson install -C build
 XDG_DATA_DIRS="$PWD/build/install/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}" build/install/bin/stacks
 ```
 
+`test_stack_pages_open` in `src/test.rs` opens every stack page, because template and binding mistakes only show up at runtime. It passes without checking anything when there is no display, and skips the service editor until `meson install` has run. Add new stack pages to it.
+
 `build-aux/devcontainer/*.sh` drive the Flatpak build (`build.sh`, `run.sh`, `clean.sh`).
 
 CI also checks that commit messages follow Conventional Commits, and runs `typos` and `cargo-deny` (license allowlist in `deny.toml`).
@@ -48,7 +51,7 @@ CI also checks that commit messages follow Conventional Commits, and runs `typos
 Layers, bottom to top:
 
 - **`src/engine/`** wraps the two runtime APIs, Docker (`bollard`) and Podman (`podman-api`). `Engine` and the types in `engine/api/` are enums with a `Docker` and a `Podman` variant, `dto/` normalises responses and `opts/` converts requests. A new runtime operation needs both arms. Features only one engine has are gated through `Capabilities`; for example `Client::pod_list` is `None` on Docker.
-- **`src/compose/`** is plain Rust with no GTK types: directory discovery, YAML I/O, the plan/diff buffer, deploy, backups and the `docker compose` CLI bridge. Runtime operations go through `engine`; stack-level operations shell out through `compose/cli.rs`.
+- **`src/compose/`** is plain Rust with no GTK types: discovery, YAML reading and editing, the edit buffer, saving, backups, Traefik labels and the `docker compose` CLI bridge. Runtime operations go through `engine`; stack-level operations shell out through `compose/cli.rs`.
 - **`src/model/`** holds GObjects with properties and `gio::ListModel` lists. `Client` is the root for one connection: it owns every list, links containers to images, pods and volumes through list signals, applies engine events, and resyncs every 15 seconds.
 - **`src/view/`** (pages, panels, rows) and **`src/widget/`** (generic widgets) bind to the models.
 
@@ -56,20 +59,36 @@ Layers, bottom to top:
 
 GTK objects stay on the main thread while engine and compose I/O runs on a tokio runtime. Bridge them with `src/rt.rs`: `rt::Promise::new(fut).defer(|result| ...)` for one result and `rt::Pipe` for streams. Both run their callback on the main loop.
 
+### Stacks on disk
+
+`compose::discovery` recognises three layouts:
+
+- **Modular**: a parent compose file with an `include` element, normally one entry per service folder. The whole stack is one Docker project. This is the intended layout, and what New Stack creates (`include: []` already counts).
+- **Flat**: a compose file in the stack directory without `include`. Compose files in subdirectories are ignored.
+- **Nested**: service folders without a parent file. `cli::run_stack_command` runs each folder's file from its own directory, under one shared project name. "Create Parent File" (`compose/parent.rs`) turns such a stack into a modular one.
+
+With `include`, Compose silently merges services, volumes and the like that have the same name in several files, so code that adds or combines files must check for clashes.
+
 ### Stack data flow
 
-`StackManager` (created lazily by `Client`, default root `~/opt/docker-stacks`) calls `compose::discovery::scan_root`, and `StackList` turns the resulting `compose::models` structs into `model::Stack` / `ComposeService` objects. On each 15-second resync, `Client::reconcile_stacks_and_containers` matches running containers to services by compose project and service labels.
+`StackManager` is created lazily by `Client`. It scans the folder remembered in the `stacks-folder` GSettings key, or `~/opt/docker-stacks` if none is, and `StackList` turns the resulting `compose::models` structs into `model::Stack` / `ComposeService` objects. A stack with an unreadable file stays in the list with `error` set, has no plan, and must not be written back.
 
-A stack directory has one of two layouts:
+`Client::queue_reconcile` links containers to services after container or stack changes. The match uses the service label and requires the container's compose working directory to be inside the stack, not a matching project name.
 
-- **Flat**: a compose file in the stack directory itself. This wins if subdirectories also have compose files.
-- **Nested**: one subdirectory per service, each with its own compose file.
+Edits go through the `PlanState` held by `model::Stack` (`with_plan_state`; original vs. working snapshot). `Stack::preview` and `Stack::save` call `compose::deploy`, which:
 
-Edits are meant to go through `PlanState` (original vs. working snapshot), then `deploy::write_to_disk`, which snapshots to `<stack>/.stacks-backups/` first (10 kept). Compose keys that are not modelled are kept in `#[serde(flatten)] extras` and must survive a round trip; YAML comments do not.
+- writes each service to the file it was read from, and gives a new service its own folder unless the stack is flat, plus an `include` entry if it is modular;
+- changes only the edited values through `yaml_edit`, so comments, formatting, key notation and unmodelled keys survive. Do not serialise a whole `ComposeFile` back to disk;
+- refuses to write if a service changed on disk in the meantime or a file lies outside the stack;
+- snapshots to `<stack>/.stacks-backups/` first (10 kept), and never deletes a service's folder. In a nested stack, removing a service does delete its compose file.
+
+Compose allows several notations for many keys (list or map, short or long). `compose/syntax.rs` models them and keeps the one that was read; `compose/form.rs` converts a service to and from the text in the editor.
+
+A service that names any network leaves Compose's `default` one, so use `ComposeService::joined_networks` / `set_joined_networks` instead of editing `networks` directly.
 
 ### Adding UI
 
-Upstream views use a Blueprint file next to the Rust file, with GObject type names prefixed `Pds`. The fork's views instead inline their XML with `#[template(string = ...)]` and use the prefix `Stacks`. Template errors only show up at runtime.
+Upstream views use a Blueprint file next to the Rust file, with GObject type names prefixed `Pds`. The fork's views instead inline their XML with `#[template(string = ...)]` and use the prefix `Stacks`. They use GObject class names (`GtkBox`, not `gtk_box`).
 
 - A new `.blp` must be listed in both `src/meson.build` and `src/resources.gresource.xml` (as `.ui`).
 - Declare and re-export new types in `mod.rs`. Types used in templates also need a `static_type()` call in `init()` in `src/main.rs`.
@@ -79,9 +98,8 @@ Upstream views use a Blueprint file next to the Rust file, with GObject type nam
 
 Remove entries here as they are fixed.
 
-- `cargo test` does not compile: the test module in `src/compose/plan.rs` is missing `use crate::compose::models::StackLayout;`.
-- `cargo clippy -- -D warnings` and the nightly format check fail, mostly in fork code (unused imports, dead code, grouped imports).
-- CI and Flatpak still have upstream leftovers: `.typos.toml` and `hooks/pre-commit.hook` are referenced but missing, the Flatpak manifest runs `pods` although the binary is `stacks`, and the release job reads a metainfo file under the old app id.
-- The editor is not connected to the backend. Nothing in the UI calls `deploy`, `profiles`, `normalization`, `registry` or `image_meta`, or opens `PlanReviewPage` or `ComposeServiceEditorPage`.
-- `ComposeService` accepts only map-form `environment` and `labels` and list-form `depends_on`. Other valid forms fail to parse, and discovery then silently skips the flat stack or nested service.
-- Up/Down/Pull on `StackDetailsPage` run `docker compose` in the stack directory without `-f`, which finds no compose file for nested stacks. They also log success without checking `ComposeResult::success`.
+- `cargo clippy -- -D warnings` and the nightly format check fail on existing code (unused imports, dead code, collapsible `if`s, grouped imports). Check that a change adds nothing new instead of expecting a clean run.
+- `profiles`, `normalization`, `registry` and `image_meta` in `src/compose/` are not used by the app.
+- `docker compose` always runs against the default Docker context, even if the app is connected to another engine.
+- In the Flatpak, Start, Stop and Pull cannot work because the sandbox has no `docker` command. The manifest also runs `pods` although the binary is `stacks`.
+- CI and meson have upstream leftovers: `.typos.toml` and `hooks/pre-commit.hook` are referenced but missing, and the release job reads a metainfo file under the old app id.
