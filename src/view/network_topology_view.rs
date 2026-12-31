@@ -71,6 +71,7 @@ glib::wrapper! {
 }
 
 impl NetworkTopologyView {
+    #[allow(dead_code)]
     pub fn new() -> Self {
         glib::Object::new()
     }
@@ -111,27 +112,26 @@ impl NetworkTopologyView {
         cr.set_source_rgba(0.3, 0.3, 0.3, 1.0);
         cr.set_line_width(2.0);
 
-        if let (sl, nl) = (stack.service_list(), stack.network_list()) {
-            for i in 0..sl.n_items() {
-                let sy = height * ((i as f64 + 1.0) / (services as f64 + 1.0));
-                let name = sl
-                    .item(i)
-                    .and_downcast::<crate::model::ComposeService>()
-                    .map(|service| service.name())
-                    .unwrap_or_default();
-                for j in 0..nl.n_items() {
-                    let is_connected = nl
-                        .item(j)
-                        .and_downcast::<crate::model::DockerNetwork>()
-                        .is_some_and(|network| network.connected_services().contains(&name));
-                    if !is_connected {
-                        continue;
-                    }
-                    let ny = height * ((j as f64 + 1.0) / (networks as f64 + 1.0));
-                    cr.move_to(service_x, sy);
-                    cr.line_to(network_x, ny);
-                    cr.stroke().unwrap();
+        let (sl, nl) = (stack.service_list(), stack.network_list());
+        for i in 0..sl.n_items() {
+            let sy = height * ((i as f64 + 1.0) / (services as f64 + 1.0));
+            let name = sl
+                .item(i)
+                .and_downcast::<crate::model::ComposeService>()
+                .map(|service| service.name())
+                .unwrap_or_default();
+            for j in 0..nl.n_items() {
+                let is_connected = nl
+                    .item(j)
+                    .and_downcast::<crate::model::DockerNetwork>()
+                    .is_some_and(|network| network.connected_services().contains(&name));
+                if !is_connected {
+                    continue;
                 }
+                let ny = height * ((j as f64 + 1.0) / (networks as f64 + 1.0));
+                cr.move_to(service_x, sy);
+                cr.line_to(network_x, ny);
+                cr.stroke().unwrap();
             }
         }
 
@@ -145,16 +145,16 @@ impl NetworkTopologyView {
                 cr.arc(service_x, sy, 20.0, 0.0, 2.0 * std::f64::consts::PI);
                 cr.fill().unwrap();
 
-                if let Some(obj) = sl.item(i) {
-                    if let Ok(svc) = obj.downcast::<crate::model::ComposeService>() {
-                        cr.set_source_color(&text_color);
-                        cr.set_font_size(12.0);
-                        let name = svc.name();
-                        let extents = cr.text_extents(&name).unwrap();
-                        cr.move_to(service_x - (extents.width() / 2.0), sy - 25.0);
-                        cr.show_text(&name).unwrap();
-                        cr.set_source_rgba(0.2, 0.6, 1.0, 1.0);
-                    }
+                if let Some(obj) = sl.item(i)
+                    && let Ok(svc) = obj.downcast::<crate::model::ComposeService>()
+                {
+                    cr.set_source_color(&text_color);
+                    cr.set_font_size(12.0);
+                    let name = svc.name();
+                    let extents = cr.text_extents(&name).unwrap();
+                    cr.move_to(service_x - (extents.width() / 2.0), sy - 25.0);
+                    cr.show_text(&name).unwrap();
+                    cr.set_source_rgba(0.2, 0.6, 1.0, 1.0);
                 }
             }
         }
@@ -170,16 +170,16 @@ impl NetworkTopologyView {
                 cr.arc(network_x, ny, 15.0, 0.0, 2.0 * std::f64::consts::PI);
                 cr.fill().unwrap();
 
-                if let Some(obj) = nl.item(j) {
-                    if let Ok(net) = obj.downcast::<crate::model::DockerNetwork>() {
-                        cr.set_source_color(&text_color);
-                        cr.set_font_size(12.0);
-                        let name = net.name();
-                        let extents = cr.text_extents(&name).unwrap();
-                        cr.move_to(network_x - (extents.width() / 2.0), ny - 20.0);
-                        cr.show_text(&name).unwrap();
-                        cr.set_source_rgba(0.2, 0.8, 0.2, 1.0);
-                    }
+                if let Some(obj) = nl.item(j)
+                    && let Ok(net) = obj.downcast::<crate::model::DockerNetwork>()
+                {
+                    cr.set_source_color(&text_color);
+                    cr.set_font_size(12.0);
+                    let name = net.name();
+                    let extents = cr.text_extents(&name).unwrap();
+                    cr.move_to(network_x - (extents.width() / 2.0), ny - 20.0);
+                    cr.show_text(&name).unwrap();
+                    cr.set_source_rgba(0.2, 0.8, 0.2, 1.0);
                 }
             }
         }

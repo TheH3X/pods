@@ -92,6 +92,7 @@ template $PdsClientView: Widget {
                   styles [
                     "navigation-sidebar",
                   ]
+
                   row-activated => $on_sidebar_row_activated() swapped;
                   selection-mode: browse;
 
@@ -107,11 +108,13 @@ template $PdsClientView: Widget {
                       Image {
                         icon-name: "package-x-generic-symbolic";
                       }
+
                       Label {
                         label: _("Containers");
                         hexpand: true;
                         halign: start;
                       }
+
                       Box {
                         spacing: 6;
                         valign: center;
@@ -167,11 +170,13 @@ template $PdsClientView: Widget {
                       Image {
                         icon-name: "pods-symbolic";
                       }
+
                       Label {
                         label: _("Pods");
                         hexpand: true;
                         halign: start;
                       }
+
                       Box {
                         spacing: 6;
                         valign: center;
@@ -221,6 +226,7 @@ template $PdsClientView: Widget {
                       Image {
                         icon-name: "view-grid-symbolic";
                       }
+
                       Label {
                         label: _("Stacks");
                         hexpand: true;
@@ -241,11 +247,13 @@ template $PdsClientView: Widget {
                       Image {
                         icon-name: "image-x-generic-symbolic";
                       }
+
                       Label {
                         label: _("Images");
                         hexpand: true;
                         halign: start;
                       }
+
                       Box {
                         spacing: 6;
                         valign: center;
@@ -285,11 +293,13 @@ template $PdsClientView: Widget {
                       Image {
                         icon-name: "drive-harddisk-symbolic";
                       }
+
                       Label {
                         label: _("Volumes");
                         hexpand: true;
                         halign: start;
                       }
+
                       Box {
                         spacing: 6;
                         valign: center;
@@ -329,11 +339,13 @@ template $PdsClientView: Widget {
                       Image {
                         icon-name: "about-symbolic";
                       }
+
                       Label {
                         label: bind template.client as <$Client>.engine as <$Engine>.typ;
                         hexpand: true;
                         halign: start;
                       }
+
                       Stack version_stack {
                         styles [
                           "status-badge-small",

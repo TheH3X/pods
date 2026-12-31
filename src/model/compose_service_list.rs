@@ -90,21 +90,22 @@ impl ComposeServiceList {
     }
 
     /// Find a service by name.
+    #[allow(dead_code)]
     pub fn find_service(&self, name: &str) -> Option<crate::model::ComposeService> {
         let store = &self.imp().store;
         for i in 0..store.n_items() {
-            if let Some(obj) = store.item(i) {
-                if let Ok(svc) = obj.downcast::<crate::model::ComposeService>() {
-                    if svc.name() == name {
-                        return Some(svc);
-                    }
-                }
+            if let Some(obj) = store.item(i)
+                && let Ok(svc) = obj.downcast::<crate::model::ComposeService>()
+                && svc.name() == name
+            {
+                return Some(svc);
             }
         }
         None
     }
 
     /// Get the number of services.
+    #[allow(dead_code)]
     pub fn len(&self) -> u32 {
         self.imp().store.n_items()
     }

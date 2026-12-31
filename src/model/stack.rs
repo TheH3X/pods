@@ -137,6 +137,7 @@ impl Stack {
     }
 
     /// Get aggregate status string for display.
+    #[allow(dead_code)]
     pub fn status_summary(&self) -> String {
         let total = self.service_count();
         let running = self.running_count();

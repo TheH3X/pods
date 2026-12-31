@@ -112,21 +112,22 @@ impl StackList {
     }
 
     /// Find a stack by name.
+    #[allow(dead_code)]
     pub fn find_stack(&self, name: &str) -> Option<crate::model::Stack> {
         let store = &self.imp().store;
         for i in 0..store.n_items() {
-            if let Some(obj) = store.item(i) {
-                if let Ok(stack) = obj.downcast::<crate::model::Stack>() {
-                    if stack.name() == name {
-                        return Some(stack);
-                    }
-                }
+            if let Some(obj) = store.item(i)
+                && let Ok(stack) = obj.downcast::<crate::model::Stack>()
+                && stack.name() == name
+            {
+                return Some(stack);
             }
         }
         None
     }
 
     /// Find a specific service across all stacks by project and service name.
+    #[allow(dead_code)]
     pub fn find_service(
         &self,
         project: &str,
@@ -139,11 +140,13 @@ impl StackList {
     }
 
     /// Get the number of stacks.
+    #[allow(dead_code)]
     pub fn len(&self) -> u32 {
         self.imp().store.n_items()
     }
 
     /// Check if the list is empty.
+    #[allow(dead_code)]
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }

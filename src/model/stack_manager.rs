@@ -8,7 +8,6 @@ use gtk::glib::Properties;
 use gtk::glib::prelude::*;
 use gtk::glib::subclass::prelude::*;
 use gtk::prelude::*;
-use gtk::subclass::prelude::*;
 use std::cell::OnceCell;
 
 use crate::compose::parent;
@@ -117,6 +116,7 @@ impl StackManager {
     }
 
     /// Check if a root path is set and valid.
+    #[allow(dead_code)]
     pub fn has_valid_root(&self) -> bool {
         self.root_path()
             .map(|p| PathBuf::from(p).exists())

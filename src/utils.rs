@@ -6,6 +6,7 @@ use adw::prelude::*;
 use ashpd::desktop::file_chooser::OpenFileRequest;
 use ashpd::desktop::file_chooser::SaveFileRequest;
 use ashpd::desktop::file_chooser::SelectedFiles;
+use gettextrs::gettext;
 use gtk::gio;
 use gtk::glib;
 use gtk::glib::clone::Downgrade;
@@ -13,7 +14,6 @@ use gtk::glib::clone::Downgrade;
 use crate::APPLICATION_OPTS;
 use crate::config;
 use crate::rt;
-use gettextrs::gettext;
 
 #[macro_export]
 macro_rules! gettext {
