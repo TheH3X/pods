@@ -22,7 +22,11 @@ fn stack(fixture: &str) -> model::Stack {
 /// Everything is in one test because GTK can only be used from the thread that initialized it.
 #[test]
 fn test_stack_pages_open() {
+    // The automatic checks have to open the pages, so nothing may be skipped there.
+    let is_ci = std::env::var_os("CI").is_some();
+
     if adw::init().is_err() {
+        assert!(!is_ci, "no display available");
         eprintln!("Skipped: no display available");
         return;
     }
@@ -33,6 +37,7 @@ fn test_stack_pages_open() {
         .map(|resource| gio::resources_register(&resource))
         .is_ok();
     if !has_resources {
+        assert!(!is_ci, "the resources aren't installed");
         eprintln!("The service editor is skipped: the resources aren't installed");
     }
 
