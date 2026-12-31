@@ -25,6 +25,7 @@ use super::yaml_io;
 
 /// Deployment options controlling how the plan state is written to disk.
 #[derive(Debug, Clone)]
+#[allow(dead_code)]
 pub struct DeployOptions {
     /// Whether to create a backup before writing.
     pub create_backup: bool,

@@ -4,7 +4,6 @@ use gtk::glib;
 use gtk::glib::Properties;
 use gtk::glib::prelude::*;
 use gtk::glib::subclass::prelude::*;
-use gtk::subclass::prelude::*;
 
 use crate::engine;
 

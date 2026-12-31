@@ -1,5 +1,7 @@
-use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+
+use serde::Deserialize;
+use serde::Serialize;
 
 /// Metadata extracted from an OCI/Docker image configuration.
 /// Used to auto-populate service configurations from image declarations.
@@ -46,10 +48,10 @@ impl ImageMetadata {
             // Env: ["KEY=VALUE", ...]
             if let Some(env) = config.get("Env").and_then(|v| v.as_array()) {
                 for entry in env {
-                    if let Some(s) = entry.as_str() {
-                        if let Some((key, val)) = s.split_once('=') {
-                            meta.env_defaults.insert(key.to_string(), val.to_string());
-                        }
+                    if let Some(s) = entry.as_str()
+                        && let Some((key, val)) = s.split_once('=')
+                    {
+                        meta.env_defaults.insert(key.to_string(), val.to_string());
                     }
                 }
             }
@@ -108,9 +110,9 @@ impl ImageMetadata {
     pub fn port_suggestions(&self) -> Vec<(String, String)> {
         self.exposed_ports
             .iter()
-            .filter_map(|port_spec| {
+            .map(|port_spec| {
                 let port_num = port_spec.split('/').next().unwrap_or(port_spec);
-                Some((port_num.to_string(), port_num.to_string()))
+                (port_num.to_string(), port_num.to_string())
             })
             .collect()
     }

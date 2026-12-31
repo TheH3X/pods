@@ -3,7 +3,6 @@ use gtk::glib;
 use gtk::glib::Properties;
 use gtk::glib::prelude::*;
 use gtk::glib::subclass::prelude::*;
-use gtk::subclass::prelude::*;
 
 use crate::model;
 use crate::view::container_status_css_class as status_css_class;

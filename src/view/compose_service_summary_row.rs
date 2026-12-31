@@ -184,6 +184,7 @@ glib::wrapper! {
 }
 
 impl ComposeServiceSummaryRow {
+    #[allow(dead_code)]
     pub fn new() -> Self {
         glib::Object::new()
     }

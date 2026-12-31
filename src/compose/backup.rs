@@ -1,7 +1,10 @@
-use anyhow::{Context, Result};
-use chrono::Local;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
+use std::path::PathBuf;
+
+use anyhow::Context;
+use anyhow::Result;
+use chrono::Local;
 
 use super::discovery;
 
@@ -106,6 +109,7 @@ pub fn prune_old_snapshots(stack_path: &Path, keep: usize) -> Result<()> {
 }
 
 /// List all backup snapshots for a stack, newest first.
+#[allow(dead_code)]
 pub fn list_snapshots(stack_path: &Path) -> Result<Vec<PathBuf>> {
     let backup_root = stack_path.join(BACKUP_DIR);
     if !backup_root.exists() {
@@ -124,6 +128,7 @@ pub fn list_snapshots(stack_path: &Path) -> Result<Vec<PathBuf>> {
 }
 
 /// Restore a stack from a backup snapshot.
+#[allow(dead_code)]
 pub fn restore_snapshot(stack_path: &Path, snapshot_path: &Path) -> Result<()> {
     // First create a snapshot of the current state
     let _ = create_snapshot(stack_path);
@@ -142,9 +147,11 @@ pub fn restore_snapshot(stack_path: &Path, snapshot_path: &Path) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use std::fs;
+
     use tempfile::TempDir;
+
+    use super::*;
 
     fn create_flat_stack(dir: &Path) {
         fs::write(

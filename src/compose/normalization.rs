@@ -70,9 +70,9 @@ pub fn check_bind_portability(service: &ComposeService, stack_root: &Path) -> Po
                     issues.push(PortabilityIssue {
                         volume_spec: volume_spec.clone(),
                         issue_type: IssueType::AbsolutePathOutsideStack,
-                        suggestion: format!(
+                        suggestion:
                             "Move data to ./appdata/ and use a relative bind mount for portability"
-                        ),
+                                .to_string(),
                     });
                 }
             }

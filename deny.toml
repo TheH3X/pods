@@ -1,7 +1,9 @@
 [advisories]
 yanked = "deny"
 ignore = [
-    "RUSTSEC-2024-0436",
+    { id = "RUSTSEC-2026-0244", reason = "The locale is only set once, at startup. Fixed by gettext-rs 0.8, which changes the API." },
+    { id = "RUSTSEC-2026-0440", reason = "astral-tokio-tar is unmaintained, but has no known vulnerability" },
+    { id = "RUSTSEC-2026-0543", reason = "chrono is unmaintained, but has no known vulnerability. podman-api needs it too." },
 ]
 
 [bans]

@@ -3,7 +3,6 @@ use std::sync::OnceLock;
 use gtk::glib;
 use gtk::glib::prelude::*;
 use gtk::glib::subclass::prelude::*;
-use gtk::subclass::prelude::*;
 
 mod imp {
     use super::*;

@@ -1,10 +1,13 @@
-use indexmap::IndexMap;
-use serde::{Deserialize, Serialize};
-use serde_json::Value;
 use std::fs;
 use std::path::Path;
 
-use super::models::{ComposeService, Network};
+use indexmap::IndexMap;
+use serde::Deserialize;
+use serde::Serialize;
+use serde_json::Value;
+
+use super::models::ComposeService;
+use super::models::Network;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ComposeFile {
@@ -32,6 +35,7 @@ impl Default for ComposeFile {
 }
 
 /// Read a compose file and extract services and networks.
+#[allow(dead_code, clippy::type_complexity)]
 pub fn read_compose_file(
     path: &Path,
 ) -> Result<(IndexMap<String, ComposeService>, IndexMap<String, Network>), anyhow::Error> {
@@ -47,6 +51,7 @@ pub fn parse_compose_string(content: &str) -> Result<ComposeFile, anyhow::Error>
 }
 
 /// Serialize a ComposeFile to a YAML string.
+#[allow(dead_code)]
 pub fn serialize_compose(compose: &ComposeFile) -> Result<String, anyhow::Error> {
     let yaml = serde_yaml::to_string(compose)?;
     Ok(yaml)

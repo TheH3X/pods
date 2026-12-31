@@ -132,6 +132,7 @@ impl ComposeService {
     }
 
     /// Get the first port mapping's external port, if any.
+    #[allow(dead_code)]
     pub fn first_external_port(&self) -> Option<String> {
         self.ports.first().and_then(|p| {
             let port = p.to_string();
@@ -140,6 +141,7 @@ impl ComposeService {
     }
 
     /// Add a port mapping in "host:container" format.
+    #[allow(dead_code)]
     pub fn add_port(&mut self, host: &str, container: &str) {
         self.ports.push(format!("{}:{}", host, container).into());
     }
@@ -175,17 +177,20 @@ impl ComposeService {
     }
 
     /// Add a volume/bind mount in "host:container" format.
+    #[allow(dead_code)]
     pub fn add_volume(&mut self, host: &str, container: &str) {
         self.volumes.push(format!("{}:{}", host, container).into());
     }
 
     /// Add an environment variable.
+    #[allow(dead_code)]
     pub fn add_env(&mut self, key: &str, value: &str) {
         self.environment
             .insert(key.to_string(), Value::String(value.to_string()));
     }
 
     /// Add a label.
+    #[allow(dead_code)]
     pub fn add_label(&mut self, key: &str, value: &str) {
         self.labels.insert(key.to_string(), value.to_string());
     }

@@ -359,6 +359,7 @@ glib::wrapper! {
 }
 
 impl StacksPanel {
+    #[allow(dead_code)]
     pub fn new() -> Self {
         glib::Object::new()
     }

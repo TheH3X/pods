@@ -28,9 +28,9 @@ cargo test                                # unit tests live inside the binary cr
 cargo test compose::                      # one module
 cargo test test_scan_mixed_stack          # one test
 xvfb-run -a cargo test                    # without a display
-cargo clippy -- -D warnings               # what `meson test -C build` runs
+cargo clippy --all-targets -- -D warnings # as in CI; `meson test -C build` leaves out the tests
 cargo +nightly fmt --all                  # .rustfmt.toml uses nightly-only options
-blueprint-compiler format src/            # add -f to apply; CI uses v0.20.0
+blueprint-compiler format src/            # add -f to apply; CI uses Ubuntu 26.04's version
 ```
 
 The binary loads its gresources and gschema from the install prefix, so `cargo run` alone is not enough. To run the app:
@@ -40,11 +40,13 @@ meson install -C build
 XDG_DATA_DIRS="$PWD/build/install/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}" build/install/bin/stacks
 ```
 
-`test_stack_pages_open` in `src/test.rs` opens every stack page, because template and binding mistakes only show up at runtime. It passes without checking anything when there is no display, and skips the service editor until `meson install` has run. Add new stack pages to it.
+`test_stack_pages_open` in `src/test.rs` opens every stack page, because template and binding mistakes only show up at runtime. It passes without checking anything when there is no display, and skips the service editor until `meson install` has run. With `CI` set, as on GitHub, it fails instead. Add new stack pages to it.
 
 `build-aux/devcontainer/*.sh` drive the Flatpak build (`build.sh`, `run.sh`, `clean.sh`).
 
-CI also checks that commit messages follow Conventional Commits, and runs `typos` and `cargo-deny` (license allowlist in `deny.toml`).
+CI (`.github/workflows/ci.yml`) runs on every pull request. In an Ubuntu 26.04 container it builds and installs the app, checks the Blueprint format, validates the metadata, and runs Clippy and all tests. It also checks the Rust format with a pinned nightly, that commit messages follow Conventional Commits, `typos`, and `cargo-deny` (licenses and security advisories, see `deny.toml`). A new advisory can fail `cargo-deny` without a code change. The Flatpak is only built for release tags.
+
+Code that nothing uses yet needs `#[allow(dead_code)]`, because Clippy warnings are errors.
 
 ## Architecture
 
@@ -100,7 +102,6 @@ Upstream views use a Blueprint file next to the Rust file, with GObject type nam
 
 Remove entries here as they are fixed.
 
-- `cargo clippy -- -D warnings` and the nightly format check fail on existing code (unused imports, dead code, collapsible `if`s, grouped imports). Check that a change adds nothing new instead of expecting a clean run.
 - `profiles`, `normalization`, `registry` and `image_meta` in `src/compose/` are not used by the app.
 - In the Flatpak, Start, Stop and Pull cannot work because the sandbox has no `docker` command. The manifest also runs `pods` although the binary is `stacks`.
-- CI and meson have upstream leftovers: `.typos.toml` and `hooks/pre-commit.hook` are referenced but missing, and the release job reads a metainfo file under the old app id.
+- CI and meson have upstream leftovers: meson references the missing `hooks/pre-commit.hook`, and the release job reads a metainfo file under the old app id.

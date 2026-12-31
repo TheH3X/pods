@@ -30,6 +30,7 @@ pub struct StackSnapshot {
 
 /// A single edit operation on a service.
 #[derive(Debug, Clone)]
+#[allow(dead_code)]
 pub enum ServiceEdit {
     Add(String, ComposeService),
     Remove(String),
@@ -365,12 +366,14 @@ impl PlanState {
     }
 
     /// Reset working copy to original state (discard all edits).
+    #[allow(dead_code)]
     pub fn reset(&mut self) {
         self.working = self.original.clone();
         self.renames.clear();
     }
 
     /// Commit working state as new original (after successful deploy).
+    #[allow(dead_code)]
     pub fn commit(&mut self) {
         self.original = self.working.clone();
         self.renames.clear();

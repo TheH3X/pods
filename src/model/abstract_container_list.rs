@@ -6,7 +6,6 @@ use glib::subclass::Signal;
 use gtk::gio;
 use gtk::glib;
 use gtk::glib::subclass::prelude::*;
-use gtk::subclass::prelude::*;
 
 use crate::model;
 
