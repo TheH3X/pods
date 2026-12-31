@@ -31,7 +31,7 @@ pub fn scan_root(root_path: &Path) -> Result<Vec<Stack>> {
             // Skip hidden directories
             if path
                 .file_name()
-                .map_or(false, |n| n.to_string_lossy().starts_with('.'))
+                .is_some_and(|n| n.to_string_lossy().starts_with('.'))
             {
                 continue;
             }
@@ -95,6 +95,7 @@ pub fn scan_stack(stack_path: &Path) -> Result<Stack> {
 }
 
 /// Scan a specific stack by name from a root directory.
+#[allow(dead_code)]
 pub fn focused_stack(root_path: &Path, stack_name: &str) -> Result<Stack> {
     let stack_path = root_path.join(stack_name);
     scan_stack(&stack_path)
@@ -142,6 +143,7 @@ pub fn find_compose_file(dir: &Path) -> Option<PathBuf> {
 
 /// Check if a directory looks like it could be a stack root
 /// (has compose files directly or in subdirectories).
+#[allow(dead_code)]
 pub fn is_stack_directory(path: &Path) -> bool {
     if !path.is_dir() {
         return false;
@@ -180,10 +182,11 @@ pub fn list_compose_files(stack_path: &Path, layout: &StackLayout) -> Vec<PathBu
                 for entry in entries.flatten() {
                     let path = entry.path();
                     let is_hidden = entry.file_name().to_string_lossy().starts_with('.');
-                    if path.is_dir() && !is_hidden {
-                        if let Some(f) = find_compose_file(&path) {
-                            files.push(f);
-                        }
+                    if path.is_dir()
+                        && !is_hidden
+                        && let Some(f) = find_compose_file(&path)
+                    {
+                        files.push(f);
                     }
                 }
             }

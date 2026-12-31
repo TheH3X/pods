@@ -1,5 +1,7 @@
-use anyhow::{Context, Result};
-use serde::{Deserialize, Serialize};
+use anyhow::Context;
+use anyhow::Result;
+use serde::Deserialize;
+use serde::Serialize;
 
 /// Registry browser for searching and browsing container registries.
 /// Supports Docker Hub and GHCR APIs.

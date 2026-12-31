@@ -14,6 +14,7 @@ use super::models::StackLayout;
 #[derive(Debug, Clone)]
 pub struct ComposeResult {
     pub success: bool,
+    #[allow(dead_code)]
     pub stdout: String,
     pub stderr: String,
     pub exit_code: i32,
@@ -33,6 +34,7 @@ impl ComposeResult {
 
 /// Which compose subcommand to run.
 #[derive(Debug, Clone)]
+#[allow(dead_code)]
 pub enum ComposeAction {
     Up { detach: bool, build: bool },
     Down { remove_volumes: bool },

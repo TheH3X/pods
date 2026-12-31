@@ -214,6 +214,7 @@ glib::wrapper! {
 }
 
 impl StackRow {
+    #[allow(dead_code)]
     pub fn new() -> Self {
         glib::Object::new()
     }

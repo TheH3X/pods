@@ -1,5 +1,6 @@
 use indexmap::IndexMap;
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
+use serde::Serialize;
 
 /// Known label profile templates for common dashboard/proxy integrations.
 #[derive(Debug, Clone, Serialize, Deserialize)]

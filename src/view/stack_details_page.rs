@@ -5,7 +5,6 @@ use gettextrs::gettext;
 use gtk::glib;
 use gtk::glib::Properties;
 use gtk::glib::subclass::prelude::*;
-use gtk::prelude::*;
 use gtk::subclass::prelude::*;
 
 use crate::compose::cli;

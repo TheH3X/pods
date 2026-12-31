@@ -495,28 +495,26 @@ impl ContainerDetailsPage {
 
     pub(crate) fn update_compose_source(&self) {
         let imp = self.imp();
-        if let Some(container) = self.container() {
-            if let Some(project) = container.stack_name() {
-                if let Some(service) = container.compose_service() {
-                    imp.compose_source_row
-                        .set_subtitle(&format!("{project} / {service}"));
-                    imp.compose_source_row.set_visible(true);
-                    return;
-                }
-            }
+        if let Some(container) = self.container()
+            && let Some(project) = container.stack_name()
+            && let Some(service) = container.compose_service()
+        {
+            imp.compose_source_row
+                .set_subtitle(&format!("{project} / {service}"));
+            imp.compose_source_row.set_visible(true);
+            return;
         }
         imp.compose_source_row.set_visible(false);
     }
 
     pub(crate) fn show_compose_source(&self) {
         // Find the service in the stack manager and open its editor
-        if let Some(container) = self.container() {
-            if let Some(_project) = container.stack_name() {
-                if let Some(_service) = container.compose_service() {
-                    // Navigate to service editor
-                    // Note: full navigation logic might need StackManager access
-                }
-            }
+        if let Some(container) = self.container()
+            && let Some(_project) = container.stack_name()
+            && let Some(_service) = container.compose_service()
+        {
+            // Navigate to service editor
+            // Note: full navigation logic might need StackManager access
         }
     }
 

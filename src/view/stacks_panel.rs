@@ -169,13 +169,13 @@ mod imp {
                             #[weak]
                             obj,
                             move |result| {
-                                if let Ok(folder) = result {
-                                    if let Some(path) = folder.path() {
-                                        let path_str = path.to_string_lossy().to_string();
-                                        log::info!("Selected stacks root: {}", path_str);
-                                        if let Some(mgr) = obj.stack_manager() {
-                                            mgr.set_root_and_refresh(&path_str);
-                                        }
+                                if let Ok(folder) = result
+                                    && let Some(path) = folder.path()
+                                {
+                                    let path_str = path.to_string_lossy().to_string();
+                                    log::info!("Selected stacks root: {}", path_str);
+                                    if let Some(mgr) = obj.stack_manager() {
+                                        mgr.set_root_and_refresh(&path_str);
                                     }
                                 }
                             }
@@ -270,6 +270,7 @@ glib::wrapper! {
 }
 
 impl StacksPanel {
+    #[allow(dead_code)]
     pub fn new() -> Self {
         glib::Object::new()
     }

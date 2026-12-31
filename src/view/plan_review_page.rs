@@ -90,10 +90,8 @@ mod imp {
 
                 // Set language to diff
                 let manager = sourceview5::LanguageManager::default();
-                if true {
-                    if let Some(lang) = manager.language("diff") {
-                        buffer.set_language(Some(&lang));
-                    }
+                if let Some(lang) = manager.language("diff") {
+                    buffer.set_language(Some(&lang));
                 }
 
                 buffer.set_text(text);
