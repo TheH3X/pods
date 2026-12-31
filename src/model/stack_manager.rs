@@ -1,3 +1,4 @@
+use std::cell::OnceCell;
 use std::path::Path;
 use std::path::PathBuf;
 
@@ -8,7 +9,6 @@ use gtk::glib::Properties;
 use gtk::glib::prelude::*;
 use gtk::glib::subclass::prelude::*;
 use gtk::prelude::*;
-use std::cell::OnceCell;
 
 use crate::compose::parent;
 use crate::model;
